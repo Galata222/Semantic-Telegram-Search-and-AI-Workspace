@@ -5,16 +5,26 @@ import { ResultList } from "./components/ResultList.js";
 import { WorkspacePanel } from "./components/WorkspacePanel.js";
 import { ImportPanel } from "./components/ImportPanel.js";
 import { SettingsPanel } from "./components/SettingsPanel.js";
+import { SummaryPanel } from "./components/SummaryPanel.js";
 import { StatusBar } from "./components/StatusBar.js";
 import { OnboardingFlow } from "./components/OnboardingFlow.js";
 import { useSearch } from "./hooks/useSearch.js";
+import { useStats } from "./hooks/useStats.js";
 import type { Settings } from "../storage/settings-store.js";
 
-type Tab = "search" | "workspaces" | "import" | "settings";
+const CRIT_PCT = 90;
+
+function storagePctApp(usageBytes?: number, quotaBytes?: number): number | null {
+  if (!usageBytes || !quotaBytes || quotaBytes === 0) return null;
+  return Math.min(100, Math.round((usageBytes / quotaBytes) * 100));
+}
+
+type Tab = "search" | "workspaces" | "ai" | "import" | "settings";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "search", label: "Search" },
-  { id: "workspaces", label: "Workspaces" },
+  { id: "workspaces", label: "Spaces" },
+  { id: "ai", label: "AI" },
   { id: "import", label: "Import" },
   { id: "settings", label: "Settings" },
 ];
@@ -22,6 +32,10 @@ const TABS: { id: Tab; label: string }[] = [
 export function App(): JSX.Element {
   const [tab, setTab] = useState<Tab>("search");
   const { query, setQuery, results, isSearching, totalFound, durationMs, filters, setFilters, activeFilterCount } = useSearch();
+  const { stats: storageStats } = useStats(30_000);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const storagePct = storagePctApp(storageStats?.usageBytes, storageStats?.quotaBytes);
+  const showCritBanner = !bannerDismissed && storagePct !== null && storagePct >= CRIT_PCT;
 
   // Onboarding gate — null means still loading
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
@@ -71,7 +85,7 @@ export function App(): JSX.Element {
               key={id}
               onClick={() => setTab(id)}
               style={{
-                padding: "6px 14px",
+                padding: "6px 10px",
                 border: "none",
                 borderBottom: tab === id ? "2px solid #0088cc" : "2px solid transparent",
                 background: "none",
@@ -86,6 +100,32 @@ export function App(): JSX.Element {
           ))}
         </nav>
       </header>
+
+      {/* Critical storage banner */}
+      {showCritBanner && (
+        <div style={{
+          display: "flex", justifyContent: "space-between", alignItems: "center",
+          padding: "6px 16px", background: "#fff3f3",
+          borderBottom: "1px solid #ffcdd2", fontSize: 12, color: "#c62828",
+        }}>
+          <span>
+            ⚠ Storage {storagePct}% full — free space to avoid losing new messages.{" "}
+            <button
+              onClick={() => setTab("settings")}
+              style={{ background: "none", border: "none", color: "#c62828", textDecoration: "underline", cursor: "pointer", fontSize: 12, padding: 0 }}
+            >
+              Manage data
+            </button>
+          </span>
+          <button
+            onClick={() => setBannerDismissed(true)}
+            style={{ background: "none", border: "none", cursor: "pointer", color: "#e57373", fontSize: 16, padding: "0 0 0 8px", lineHeight: 1 }}
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Main content */}
       <main style={{ flex: 1, padding: 16, overflow: "auto" }}>
@@ -106,6 +146,7 @@ export function App(): JSX.Element {
           </>
         )}
         {tab === "workspaces" && <WorkspacePanel />}
+        {tab === "ai" && <SummaryPanel />}
         {tab === "import" && <ImportPanel />}
         {tab === "settings" && <SettingsPanel />}
       </main>

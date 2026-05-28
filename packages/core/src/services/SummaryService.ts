@@ -45,6 +45,21 @@ export class SummaryService {
     };
   }
 
+  async summarizeWorkspace(workspaceId: string, hint?: string): Promise<Summary> {
+    const messages = await this.storage.getMessagesByWorkspaceId(workspaceId);
+    const texts = messages.map((m) => `[${m.senderName ?? "?"}]: ${m.text}`);
+    const { text, actionItems } = await this.provider.summarize(texts, hint);
+
+    return {
+      id: `${workspaceId}:${Date.now()}`,
+      workspaceId,
+      text,
+      actionItems,
+      generatedAt: Date.now(),
+      source: this.provider.source,
+    };
+  }
+
   saveSummary(summary: Summary): void {
     this.summaries.set(summary.id, summary);
   }

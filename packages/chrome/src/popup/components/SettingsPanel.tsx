@@ -1,4 +1,5 @@
 import { useSettings } from "../hooks/useSettings.js";
+import { DataManagement } from "./DataManagement.js";
 import { AI_LEVELS } from "@telegram-search/shared";
 
 export function SettingsPanel(): JSX.Element {
@@ -82,24 +83,7 @@ export function SettingsPanel(): JSX.Element {
       </Section>
 
       <Section title="Data">
-        <button
-          onClick={() => {
-            if (confirm("Clear all indexed data? This cannot be undone.")) {
-              void chrome.runtime.sendMessage({ type: "CLEAR_ALL_DATA" });
-            }
-          }}
-          style={{
-            padding: "7px 14px",
-            border: "1.5px solid #e53935",
-            borderRadius: 6,
-            background: "#fff",
-            color: "#e53935",
-            fontSize: 13,
-            cursor: "pointer",
-          }}
-        >
-          Clear all indexed data
-        </button>
+        <DataManagement />
       </Section>
     </div>
   );

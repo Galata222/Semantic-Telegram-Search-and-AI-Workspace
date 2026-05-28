@@ -2,9 +2,20 @@ import { registerHandler } from "./message-router.js";
 import { getContainer } from "../services/container.js";
 import { getSettings, updateSettings } from "../storage/settings-store.js";
 import { createLogger } from "@telegram-search/shared";
-import type { SearchOptions, CreateWorkspaceInput } from "@telegram-search/core";
+import type { SearchOptions, CreateWorkspaceInput, Summary } from "@telegram-search/core";
 import type { ParsedMessage } from "../content-scripts/extractor/types.js";
 import type { Settings } from "../storage/settings-store.js";
+
+const SUMMARIES_KEY = "tgs:summaries";
+
+async function readSummaries(): Promise<Summary[]> {
+  const stored = await chrome.storage.local.get(SUMMARIES_KEY);
+  return (stored[SUMMARIES_KEY] as Summary[] | undefined) ?? [];
+}
+
+async function writeSummaries(list: Summary[]): Promise<void> {
+  await chrome.storage.local.set({ [SUMMARIES_KEY]: list });
+}
 
 const log = createLogger("handlers");
 
@@ -35,6 +46,21 @@ export function initHandlers(): void {
   registerHandler("CLEAR_ALL_DATA", async () => {
     await c.indexer.clearAll();
     return { ok: true };
+  });
+
+  registerHandler("DELETE_WORKSPACE_INDEX", async (payload) => {
+    const { workspaceId } = payload as { workspaceId: string };
+    // Find every message that references this workspace and strip it
+    const messages = await c.store.getMessagesByWorkspaceId(workspaceId);
+    await Promise.all(
+      messages.map((m) =>
+        c.store.updateMessageWorkspaces(
+          m.id,
+          m.workspaceIds.filter((id) => id !== workspaceId),
+        )
+      )
+    );
+    return { ok: true, unlinked: messages.length };
   });
 
   // ── Search ─────────────────────────────────────────────────────────────────
@@ -113,6 +139,40 @@ export function initHandlers(): void {
 
     log.info(`Import complete: +${result.added} added, ${result.skipped} skipped`);
     return result;
+  });
+
+  // ── Summaries ──────────────────────────────────────────────────────────────
+
+  registerHandler("SUMMARIZE_CHAT", async (payload) => {
+    const { chatId, hint } = payload as { chatId: string; hint?: string };
+    return c.summary.summarizeChat(chatId, hint);
+  });
+
+  registerHandler("SUMMARIZE_WORKSPACE", async (payload) => {
+    const { workspaceId, hint } = payload as { workspaceId: string; hint?: string };
+    return c.summary.summarizeWorkspace(workspaceId, hint);
+  });
+
+  registerHandler("SAVE_SUMMARY", async (payload) => {
+    const { summary } = payload as { summary: Summary };
+    const list = await readSummaries();
+    // Replace if same id, otherwise prepend
+    const idx = list.findIndex((s) => s.id === summary.id);
+    if (idx >= 0) list[idx] = summary;
+    else list.unshift(summary);
+    await writeSummaries(list);
+    return { ok: true };
+  });
+
+  registerHandler("DELETE_SUMMARY", async (payload) => {
+    const { id } = payload as { id: string };
+    const list = await readSummaries();
+    await writeSummaries(list.filter((s) => s.id !== id));
+    return { ok: true };
+  });
+
+  registerHandler("LIST_SUMMARIES", async () => {
+    return readSummaries();
   });
 
   // ── Export ─────────────────────────────────────────────────────────────────

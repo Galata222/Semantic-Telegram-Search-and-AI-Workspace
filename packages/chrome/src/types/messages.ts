@@ -18,11 +18,17 @@ export type ExtensionMessage =
   | { type: "GET_STATS" }
   | { type: "GET_CHAT_IDS" }
   | { type: "DELETE_CHAT_INDEX"; payload: { chatId: string } }
+  | { type: "DELETE_WORKSPACE_INDEX"; payload: { workspaceId: string } }
   | { type: "CLEAR_ALL_DATA" }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; payload: Partial<Settings> }
   | { type: "OPEN_IN_TELEGRAM"; payload: { chatId: string; timestamp: number } }
-  | { type: "EXPORT_INDEX" };
+  | { type: "EXPORT_INDEX" }
+  | { type: "SUMMARIZE_CHAT"; payload: { chatId: string; hint?: string } }
+  | { type: "SUMMARIZE_WORKSPACE"; payload: { workspaceId: string; hint?: string } }
+  | { type: "SAVE_SUMMARY"; payload: { summary: import("@telegram-search/core").Summary } }
+  | { type: "DELETE_SUMMARY"; payload: { id: string } }
+  | { type: "LIST_SUMMARIES" };
 
 export type ExtensionResponse<T = unknown> =
   | { ok: true; result: T }

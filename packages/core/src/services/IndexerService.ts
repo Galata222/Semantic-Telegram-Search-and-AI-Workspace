@@ -94,6 +94,8 @@ export class IndexerService implements IIndexerService {
     return {
       totalMessages: usage.messageCount,
       totalChats: chatIds.length,
+      ...(usage.hotBytes > 0 && { usageBytes: usage.hotBytes }),
+      ...(usage.quotaBytes !== undefined && usage.quotaBytes > 0 && { quotaBytes: usage.quotaBytes }),
     };
   }
 }

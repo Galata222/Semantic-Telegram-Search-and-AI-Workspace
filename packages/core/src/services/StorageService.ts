@@ -40,6 +40,11 @@ export class StorageService implements IStorageService {
     return messages.filter((m): m is Message => m !== undefined);
   }
 
+  async getMessagesByWorkspaceId(workspaceId: string): Promise<Message[]> {
+    const all = await this.getAllMessages();
+    return all.filter((m) => m.workspaceIds.includes(workspaceId));
+  }
+
   async getAllMessages(query?: MessageQuery): Promise<Message[]> {
     const chatIds = await this.getChatIds();
     const groups = await Promise.all(chatIds.map((cid) => this.getMessagesByChatId(cid)));

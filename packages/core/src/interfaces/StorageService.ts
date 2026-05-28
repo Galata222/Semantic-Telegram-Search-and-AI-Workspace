@@ -6,6 +6,7 @@ export interface StorageUsage {
   readonly coldBytes: number;
   readonly messageCount: number;
   readonly fileCount: number;
+  readonly quotaBytes?: number;
 }
 
 export interface MessageQuery {
@@ -19,6 +20,7 @@ export interface IStorageService {
   putMessage(message: Message): Promise<void>;
   getMessage(id: string): Promise<Message | undefined>;
   getMessagesByChatId(chatId: string): Promise<Message[]>;
+  getMessagesByWorkspaceId(workspaceId: string): Promise<Message[]>;
   getAllMessages(query?: MessageQuery): Promise<Message[]>;
   getChatIds(): Promise<string[]>;
   deleteMessage(id: string): Promise<void>;

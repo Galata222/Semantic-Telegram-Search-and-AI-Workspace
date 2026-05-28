@@ -4,6 +4,10 @@ export interface IndexStats {
   readonly totalMessages: number;
   readonly totalChats: number;
   readonly lastIndexedAt?: number;
+  /** Bytes currently used by this origin (from navigator.storage.estimate) */
+  readonly usageBytes?: number;
+  /** Total quota bytes available to this origin */
+  readonly quotaBytes?: number;
 }
 
 export interface IIndexerService {

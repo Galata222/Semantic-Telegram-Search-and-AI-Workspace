@@ -19,6 +19,11 @@ export class HotStore implements IStorageService {
     return db.messages.where("chatId").equals(chatId).toArray();
   }
 
+  async getMessagesByWorkspaceId(workspaceId: string): Promise<Message[]> {
+    // *workspaceIds is a multi-entry index, so .equals() matches any element in the array
+    return db.messages.where("workspaceIds").equals(workspaceId).toArray();
+  }
+
   async getAllMessages(query?: MessageQuery): Promise<Message[]> {
     let collection = db.messages.orderBy("timestamp").reverse();
 
@@ -81,14 +86,19 @@ export class HotStore implements IStorageService {
     ]);
 
     let hotBytes = 0;
+    let quotaBytes: number | undefined;
     try {
       const estimate = await navigator.storage.estimate();
       hotBytes = estimate.usage ?? 0;
+      quotaBytes = estimate.quota ?? undefined;
     } catch {
       // Not available in all contexts
     }
 
-    return { hotBytes, coldBytes: 0, messageCount, fileCount };
+    return {
+      hotBytes, coldBytes: 0, messageCount, fileCount,
+      ...(quotaBytes !== undefined && { quotaBytes }),
+    };
   }
 
   async clearAll(): Promise<void> {

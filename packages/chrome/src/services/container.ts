@@ -3,10 +3,12 @@ import {
   SearchService,
   WorkspaceService,
   ImportService,
+  SummaryService,
   EmbeddingQueueService,
 } from "@telegram-search/core";
 import { HotStore } from "../storage/hot-store.js";
 import { chromeAdapter } from "../adapter/ChromeAdapter.js";
+import { LocalExtractiveProvider } from "./LocalExtractiveProvider.js";
 import { createLogger } from "@telegram-search/shared";
 
 const log = createLogger("container");
@@ -22,6 +24,7 @@ export class ServiceContainer {
   readonly search = new SearchService(this.store);
   readonly workspace = new WorkspaceService(chromeAdapter, this.store);
   readonly importer = new ImportService(this.indexer);
+  readonly summary = new SummaryService(this.store, new LocalExtractiveProvider());
 
   constructor() {
     log.info("ServiceContainer initialized");

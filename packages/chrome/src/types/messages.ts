@@ -1,0 +1,29 @@
+import type { SearchOptions, CreateWorkspaceInput } from "@telegram-search/core";
+import type { ParsedMessage } from "../content-scripts/extractor/types.js";
+import type { Settings } from "../storage/settings-store.js";
+
+export type ExtensionMessage =
+  | { type: "INDEX_BATCH"; payload: { messages: ParsedMessage[] } }
+  | { type: "SEARCH"; payload: SearchOptions }
+  | { type: "LIST_WORKSPACES" }
+  | { type: "CREATE_WORKSPACE"; payload: CreateWorkspaceInput }
+  | { type: "UPDATE_WORKSPACE"; payload: { id: string } & Partial<CreateWorkspaceInput> }
+  | { type: "DELETE_WORKSPACE"; payload: { id: string } }
+  | { type: "ASSIGN_TO_WORKSPACE"; payload: { workspaceId: string; messageId: string } }
+  | { type: "REMOVE_FROM_WORKSPACE"; payload: { workspaceId: string; messageId: string } }
+  | { type: "PIN_ITEM"; payload: { workspaceId: string; messageId: string } }
+  | { type: "UNPIN_ITEM"; payload: { workspaceId: string; messageId: string } }
+  | { type: "IMPORT_EXPORT"; payload: { jsonData: string } }
+  | { type: "IMPORT_PROGRESS_SUBSCRIBE" }
+  | { type: "GET_STATS" }
+  | { type: "GET_CHAT_IDS" }
+  | { type: "DELETE_CHAT_INDEX"; payload: { chatId: string } }
+  | { type: "CLEAR_ALL_DATA" }
+  | { type: "GET_SETTINGS" }
+  | { type: "UPDATE_SETTINGS"; payload: Partial<Settings> }
+  | { type: "OPEN_IN_TELEGRAM"; payload: { chatId: string; timestamp: number } }
+  | { type: "EXPORT_INDEX" };
+
+export type ExtensionResponse<T = unknown> =
+  | { ok: true; result: T }
+  | { ok: false; error: string };

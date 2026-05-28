@@ -1,0 +1,101 @@
+import type { IStorageService, StorageUsage, MessageQuery } from "@telegram-search/core";
+import type { Message, IndexedFile } from "@telegram-search/core";
+import { db } from "./db.js";
+
+/**
+ * Phase 1 hot store — IndexedDB via Dexie.
+ * getAllMessages() powers the BM25 search in SearchService.
+ */
+export class HotStore implements IStorageService {
+  async putMessage(message: Message): Promise<void> {
+    await db.messages.put(message);
+  }
+
+  async getMessage(id: string): Promise<Message | undefined> {
+    return db.messages.get(id);
+  }
+
+  async getMessagesByChatId(chatId: string): Promise<Message[]> {
+    return db.messages.where("chatId").equals(chatId).toArray();
+  }
+
+  async getAllMessages(query?: MessageQuery): Promise<Message[]> {
+    let collection = db.messages.orderBy("timestamp").reverse();
+
+    if (query?.dateFrom !== undefined || query?.dateTo !== undefined) {
+      const from = query.dateFrom ?? 0;
+      const to = query.dateTo ?? Number.MAX_SAFE_INTEGER;
+      collection = db.messages
+        .where("timestamp")
+        .between(from, to, true, true)
+        .reverse() as typeof collection;
+    }
+
+    const offset = query?.offset ?? 0;
+    const limit = query?.limit ?? 5000;
+
+    if (offset > 0) {
+      return collection.offset(offset).limit(limit).toArray();
+    }
+    return collection.limit(limit).toArray();
+  }
+
+  async getChatIds(): Promise<string[]> {
+    const keys = await db.messages.orderBy("chatId").uniqueKeys();
+    return keys.map(String);
+  }
+
+  async deleteMessage(id: string): Promise<void> {
+    await db.messages.delete(id);
+  }
+
+  async hasMessage(id: string): Promise<boolean> {
+    const count = await db.messages.where("id").equals(id).count();
+    return count > 0;
+  }
+
+  async updateMessageWorkspaces(messageId: string, workspaceIds: string[]): Promise<void> {
+    await db.messages.update(messageId, { workspaceIds });
+  }
+
+  async putFile(file: IndexedFile): Promise<void> {
+    await db.files.put(file);
+  }
+
+  async getFile(id: string): Promise<IndexedFile | undefined> {
+    return db.files.get(id);
+  }
+
+  async getFilesByMessageId(messageId: string): Promise<IndexedFile[]> {
+    return db.files.where("messageId").equals(messageId).toArray();
+  }
+
+  async archiveOldMessages(_olderThanMs: number): Promise<number> {
+    return 0;
+  }
+
+  async getUsage(): Promise<StorageUsage> {
+    const [messageCount, fileCount] = await Promise.all([
+      db.messages.count(),
+      db.files.count(),
+    ]);
+
+    let hotBytes = 0;
+    try {
+      const estimate = await navigator.storage.estimate();
+      hotBytes = estimate.usage ?? 0;
+    } catch {
+      // Not available in all contexts
+    }
+
+    return { hotBytes, coldBytes: 0, messageCount, fileCount };
+  }
+
+  async clearAll(): Promise<void> {
+    await Promise.all([
+      db.messages.clear(),
+      db.files.clear(),
+      db.coldChunks.clear(),
+    ]);
+  }
+}

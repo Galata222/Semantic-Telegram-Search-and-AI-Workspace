@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Telegram Semantic Search",
+  "version": "0.1.0",
+  "description": "Privacy-first semantic search and AI workspace for Telegram Web",
+  "permissions": [
+    "storage",
+    "alarms",
+    "sidePanel",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://web.telegram.org/*",
+    "https://k.web.telegram.org/*"
+  ],
+  "background": {
+    "service_worker": "src/background/service-worker.ts",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://web.telegram.org/*",
+        "https://k.web.telegram.org/*"
+      ],
+      "js": ["src/content-scripts/telegram-observer.ts"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "src/popup/index.html"
+  },
+  "action": {
+    "default_title": "Telegram Semantic Search"
+  }
+}

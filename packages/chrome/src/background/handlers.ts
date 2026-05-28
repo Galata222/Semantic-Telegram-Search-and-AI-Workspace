@@ -1,0 +1,189 @@
+import { registerHandler } from "./message-router.js";
+import { getContainer } from "../services/container.js";
+import { getSettings, updateSettings } from "../storage/settings-store.js";
+import { createLogger } from "@telegram-search/shared";
+import type { SearchOptions, CreateWorkspaceInput } from "@telegram-search/core";
+import type { ParsedMessage } from "../content-scripts/extractor/types.js";
+import type { Settings } from "../storage/settings-store.js";
+
+const log = createLogger("handlers");
+
+export function initHandlers(): void {
+  const c = getContainer();
+
+  // ── Indexing ───────────────────────────────────────────────────────────────
+
+  registerHandler("INDEX_BATCH", async (payload) => {
+    const { messages } = payload as { messages: ParsedMessage[] };
+    if (!messages?.length) return { added: 0, skipped: 0 };
+    const settings = await getSettings();
+    if (!settings.indexingEnabled) return { added: 0, skipped: 0 };
+    log.debug(`Indexing batch of ${messages.length}`);
+    return c.indexer.indexBatch(messages);
+  });
+
+  registerHandler("GET_STATS", async () => {
+    return c.indexer.getStats();
+  });
+
+  registerHandler("DELETE_CHAT_INDEX", async (payload) => {
+    const { chatId } = payload as { chatId: string };
+    await c.indexer.deleteChatIndex(chatId);
+    return { ok: true };
+  });
+
+  registerHandler("CLEAR_ALL_DATA", async () => {
+    await c.indexer.clearAll();
+    return { ok: true };
+  });
+
+  // ── Search ─────────────────────────────────────────────────────────────────
+
+  registerHandler("SEARCH", async (payload) => {
+    const options = payload as SearchOptions;
+    log.debug(`Search: "${options.query}"`);
+    return c.search.search(options);
+  });
+
+  registerHandler("GET_CHAT_IDS", async () => {
+    return c.store.getChatIds();
+  });
+
+  // ── Workspaces ─────────────────────────────────────────────────────────────
+
+  registerHandler("LIST_WORKSPACES", async () => {
+    return c.workspace.listWorkspaces();
+  });
+
+  registerHandler("CREATE_WORKSPACE", async (payload) => {
+    const input = payload as CreateWorkspaceInput;
+    return c.workspace.createWorkspace(input);
+  });
+
+  registerHandler("UPDATE_WORKSPACE", async (payload) => {
+    const { id, ...patch } = payload as { id: string } & Partial<CreateWorkspaceInput>;
+    return c.workspace.updateWorkspace(id, patch);
+  });
+
+  registerHandler("DELETE_WORKSPACE", async (payload) => {
+    const { id } = payload as { id: string };
+    await c.workspace.deleteWorkspace(id);
+    return { ok: true };
+  });
+
+  registerHandler("ASSIGN_TO_WORKSPACE", async (payload) => {
+    const { workspaceId, messageId } = payload as { workspaceId: string; messageId: string };
+    await c.workspace.assignItem(workspaceId, messageId);
+    return { ok: true };
+  });
+
+  registerHandler("REMOVE_FROM_WORKSPACE", async (payload) => {
+    const { workspaceId, messageId } = payload as { workspaceId: string; messageId: string };
+    await c.workspace.removeItem(workspaceId, messageId);
+    return { ok: true };
+  });
+
+  registerHandler("PIN_ITEM", async (payload) => {
+    const { workspaceId, messageId } = payload as { workspaceId: string; messageId: string };
+    await c.workspace.pinItem(workspaceId, messageId);
+    return { ok: true };
+  });
+
+  registerHandler("UNPIN_ITEM", async (payload) => {
+    const { workspaceId, messageId } = payload as { workspaceId: string; messageId: string };
+    await c.workspace.unpinItem(workspaceId, messageId);
+    return { ok: true };
+  });
+
+  // ── Import ─────────────────────────────────────────────────────────────────
+
+  registerHandler("IMPORT_EXPORT", async (payload) => {
+    const { jsonData } = payload as { jsonData: string };
+    log.info("Starting Telegram Desktop export import");
+
+    let lastProgress = { total: 0, processed: 0, added: 0, skipped: 0, errors: 0 };
+
+    const result = await c.importer.importExportFile(jsonData, (progress) => {
+      lastProgress = progress;
+      // Broadcast progress to any open side panels
+      void chrome.runtime
+        .sendMessage({ type: "IMPORT_PROGRESS", payload: progress })
+        .catch(() => {});
+    });
+
+    log.info(`Import complete: +${result.added} added, ${result.skipped} skipped`);
+    return result;
+  });
+
+  // ── Export ─────────────────────────────────────────────────────────────────
+
+  registerHandler("EXPORT_INDEX", async () => {
+    const [messages, workspaces, chatIds] = await Promise.all([
+      c.store.getAllMessages({ limit: 500_000 }),
+      c.workspace.listWorkspaces(),
+      c.store.getChatIds(),
+    ]);
+
+    // Drop embedding vectors and BM25 token bags — they are large and
+    // can be regenerated; the export stays human-readable and compact.
+    const exportedMessages = messages.map(({ embedding: _e, tokens: _t, ...rest }) => rest);
+
+    const payload = {
+      version: "1.0",
+      exportedAt: new Date().toISOString(),
+      stats: {
+        messageCount: messages.length,
+        workspaceCount: workspaces.length,
+        chatCount: chatIds.length,
+      },
+      messages: exportedMessages,
+      workspaces,
+    };
+
+    return { json: JSON.stringify(payload, null, 2) };
+  });
+
+  // ── Navigation ─────────────────────────────────────────────────────────────
+
+  registerHandler("OPEN_IN_TELEGRAM", async (payload) => {
+    const { chatId } = payload as { chatId: string; timestamp: number };
+    const url = buildTelegramChatUrl(chatId);
+
+    // Prefer an already-open Telegram Web tab so we navigate in-place
+    const [existing] = await chrome.tabs.query({ url: "https://web.telegram.org/*" });
+    if (existing?.id !== undefined) {
+      await chrome.tabs.update(existing.id, { url, active: true });
+      if (existing.windowId !== undefined) {
+        await chrome.windows.update(existing.windowId, { focused: true });
+      }
+      return { tabId: existing.id };
+    }
+
+    const created = await chrome.tabs.create({ url });
+    return { tabId: created.id };
+  });
+
+  // ── Settings ───────────────────────────────────────────────────────────────
+
+  registerHandler("GET_SETTINGS", async () => {
+    return getSettings();
+  });
+
+  registerHandler("UPDATE_SETTINGS", async (payload) => {
+    const patch = payload as Partial<Settings>;
+    const updated = await updateSettings(patch);
+    if (patch.indexingEnabled === false) c.embeddingQueue.pause();
+    if (patch.indexingEnabled === true) c.embeddingQueue.resume();
+    return updated;
+  });
+
+  log.info("All handlers registered");
+}
+
+function buildTelegramChatUrl(chatId: string): string {
+  const base = "https://web.telegram.org/k/";
+  // Numeric IDs (positive or negative) go directly as the hash fragment
+  if (/^-?\d+$/.test(chatId)) return `${base}#${chatId}`;
+  // Usernames get the @ prefix
+  return `${base}#@${chatId}`;
+}

@@ -1,7 +1,7 @@
 import { registerHandler } from "./message-router.js";
 import { getContainer } from "../services/container.js";
 import { getSettings, updateSettings } from "../storage/settings-store.js";
-import { createLogger } from "@telegram-search/shared";
+import { createLogger, AI_LEVELS } from "@telegram-search/shared";
 import type { SearchOptions, CreateWorkspaceInput, Summary } from "@telegram-search/core";
 import type { ParsedMessage } from "../content-scripts/extractor/types.js";
 import type { Settings } from "../storage/settings-store.js";
@@ -68,7 +68,22 @@ export function initHandlers(): void {
   registerHandler("SEARCH", async (payload) => {
     const options = payload as SearchOptions;
     log.debug(`Search: "${options.query}"`);
-    return c.search.search(options);
+
+    // Level 2+: embed the query and pass the vector for cosine reranking
+    const settings = await getSettings();
+    if (settings.aiLevel >= AI_LEVELS.SEMANTIC_RERANK && c.embeddingProvider?.isReady) {
+      try {
+        const vectors = await c.embeddingProvider.embed([options.query]);
+        const queryVector = vectors[0];
+        if (queryVector) {
+          return c.search.search({ ...options, queryVector, aiLevel: settings.aiLevel });
+        }
+      } catch (err) {
+        log.warn("Query embedding failed, falling back to BM25:", err);
+      }
+    }
+
+    return c.search.search({ ...options, aiLevel: settings.aiLevel });
   });
 
   registerHandler("GET_CHAT_IDS", async () => {
@@ -207,10 +222,17 @@ export function initHandlers(): void {
 
   registerHandler("OPEN_IN_TELEGRAM", async (payload) => {
     const { chatId } = payload as { chatId: string; timestamp: number };
-    const url = buildTelegramChatUrl(chatId);
 
-    // Prefer an already-open Telegram Web tab so we navigate in-place
+    // Find an already-open Telegram Web tab (any client: /k/, /a/, /z/)
     const [existing] = await chrome.tabs.query({ url: "https://web.telegram.org/*" });
+
+    // Preserve whichever client variant (/k/, /a/, /z/) the user already has open
+    const baseUrl = existing?.url
+      ? detectClientBase(existing.url)
+      : "https://web.telegram.org/k/";
+
+    const url = buildTelegramChatUrl(baseUrl, chatId);
+
     if (existing?.id !== undefined) {
       await chrome.tabs.update(existing.id, { url, active: true });
       if (existing.windowId !== undefined) {
@@ -234,14 +256,50 @@ export function initHandlers(): void {
     const updated = await updateSettings(patch);
     if (patch.indexingEnabled === false) c.embeddingQueue.pause();
     if (patch.indexingEnabled === true) c.embeddingQueue.resume();
+
+    // Activate embedding pipeline when user selects Level 2+
+    if (patch.aiLevel !== undefined && patch.aiLevel >= AI_LEVELS.SEMANTIC_RERANK) {
+      c.activateEmbeddings();
+      // Queue all existing messages that don't have an embedding yet (background priority)
+      void backfillEmbeddings();
+    }
+
     return updated;
+  });
+
+  registerHandler("GET_EMBEDDING_STATUS", async () => {
+    return {
+      activated: c.embeddingProvider !== null,
+      modelReady: c.embeddingProvider?.isReady ?? false,
+      modelLoading: c.embeddingProvider?.isLoading ?? false,
+      loadError: c.embeddingProvider?.loadError ?? null,
+      pendingCount: await c.embeddingQueue.getPendingCount(),
+    };
   });
 
   log.info("All handlers registered");
 }
 
-function buildTelegramChatUrl(chatId: string): string {
-  const base = "https://web.telegram.org/k/";
+/** Extract the client base URL (e.g. "https://web.telegram.org/a/") from any TG Web tab URL. */
+function detectClientBase(tabUrl: string): string {
+  // Match /k/, /a/, /z/, or /w/ variants
+  const m = tabUrl.match(/^(https:\/\/web\.telegram\.org\/[a-z]\/)/);
+  return m?.[1] ?? "https://web.telegram.org/k/";
+}
+
+/** Queue all messages that lack an embedding vector for background processing. */
+async function backfillEmbeddings(): Promise<void> {
+  const c = getContainer();
+  if (!c.embeddingProvider) return;
+  const messages = await c.store.getAllMessages({ limit: 500_000 });
+  const pending = messages.filter((m) => !m.embedding && m.text.length > 0);
+  log.info(`Backfilling embeddings for ${pending.length} messages`);
+  for (const msg of pending) {
+    await c.embeddingQueue.enqueue({ messageId: msg.id, text: msg.text, priority: "background" });
+  }
+}
+
+function buildTelegramChatUrl(base: string, chatId: string): string {
   // Numeric IDs (positive or negative) go directly as the hash fragment
   if (/^-?\d+$/.test(chatId)) return `${base}#${chatId}`;
   // Usernames get the @ prefix

@@ -2,29 +2,55 @@ import type { ExtractorV1, ParsedMessage } from "../types.js";
 import type { MessageType } from "@telegram-search/core";
 
 /**
- * Versioned selector set for Telegram Web K (web.telegram.org/k).
- * Swap this module when TG changes DOM structure — core logic stays untouched.
+ * Versioned selector set covering both Telegram Web K (/k/) and Web A (/a/).
+ * Both clients share .bubble / .bubbles-inner / .time[data-timestamp] but
+ * differ in wrapper class names around text and the header peer title.
  *
- * TG Web uses React-generated classnames that can change on deploy.
- * We use data-* attributes and structural selectors where possible for stability.
+ * We prefer data-* attributes over generated classnames for stability.
  */
 
-const BUBBLE = [".bubble", ".message", "[data-peer-id]"].join(", ");
+// Web K: .bubble (lower-case), Web A (telegram-tt): .Message (capital M)
+// Attribute fallbacks cover both: data-mid (K), data-message-id (A)
+const BUBBLE = [
+  ".bubble[data-mid]",
+  ".bubble",
+  ".Message",          // telegram-tt Web A component class
+  ".message",          // generic lower-case fallback
+  "[data-message-id]", // telegram-tt message ID attribute
+  "[data-peer-id]",
+].join(", ");
+
+// /k/ wraps text in .message-content > .text-content
+// /a/ (telegram-tt): .text-content is a direct child of the bubble with no wrapper
+// Priority: most-specific compound selectors first, bare .text-content as /a/ catch-all
 const TEXT = [
   ".message-content .text-content",
   ".message-content .translatable-message",
   ".message-content .message",
   ".bubble-content .text-content",
+  ".bubble-content .translatable-message",
+  // /a/ — .text-content appears without a scoping parent wrapper
+  ".text-content",
 ].join(", ");
+
+// .time-inner (/k/), .time (/a/ and /k/)  — both carry data-timestamp in seconds
 const TIMESTAMP = [".time-inner", ".message-time", ".time"].join(", ");
+
+// /k/ peer title lives in #column-center; /a/ uses .ChatInfo or .chat-info header
 const PEER_TITLE = [
   ".chat-info .peer-title",
+  ".ChatInfo .peer-title",
   ".top .peer-title",
   "#column-center .info .peer-title",
   ".sidebar-header .peer-title",
+  // /a/ header fallback
+  ".MiddleHeader .peer-title",
+  ".MiddleHeader .title",
 ].join(", ");
-const PHOTO_THUMB = ".media-photo, .attachment-photo, img.thumbnail";
-const DOC_NAME = ".document-name, .document-message .name";
+
+// Both clients use .attachment for media; /a/ also uses .media-inner
+const PHOTO_THUMB = ".media-photo, .attachment-photo, img.thumbnail, .media-inner img";
+const DOC_NAME = ".document-name, .document-message .name, .document .document-name";
 
 export const v1Extractor: ExtractorV1 = {
   extractVisible(root: Element): ParsedMessage[] {
@@ -40,7 +66,7 @@ export const v1Extractor: ExtractorV1 = {
         continue;
       }
 
-      const text = (textEl?.textContent ?? "").trim();
+      const text = textEl ? extractCleanText(textEl) : "";
       const timestamp = parseTimestamp(bubble);
       const msgType = detectType(bubble);
       const links = extractLinks(bubble);
@@ -76,6 +102,9 @@ export const v1Extractor: ExtractorV1 = {
   isMessageMutation(node: Node): boolean {
     if (node.nodeType !== Node.ELEMENT_NODE) return false;
     const el = node as Element;
+    // Fast-path: node IS a message element (Web K: data-mid, Web A: .Message / data-message-id)
+    if (el.matches?.(".bubble, .Message, [data-mid], [data-message-id]")) return true;
+    // Slow-path: container that holds text or media children
     return (
       (el.matches?.("div, section") &&
         (el.querySelectorAll(TEXT).length > 0 ||
@@ -99,22 +128,51 @@ export const v1Extractor: ExtractorV1 = {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+/**
+ * Read text from a message element while stripping metadata injected by TG Web A.
+ * TG Web A embeds <span class="MessageMeta"> (containing the time and reactions)
+ * directly inside .text-content, so a raw textContent read would include "12:33".
+ * We clone the node, remove metadata spans, then read the clean text.
+ */
+function extractCleanText(el: Element): string {
+  const clone = el.cloneNode(true) as Element;
+  clone.querySelectorAll(".MessageMeta, .message-time, .reactions").forEach((n) => n.remove());
+  // Replace emoji <img alt="😅"> with their alt text so search works on emoji
+  clone.querySelectorAll<HTMLImageElement>("img[alt]").forEach((img) => {
+    img.replaceWith(img.alt);
+  });
+  return clone.textContent?.trim() ?? "";
+}
+
 function parseTimestamp(bubble: Element): number {
   const timeEl = bubble.querySelector(TIMESTAMP);
   if (!timeEl) return Date.now();
 
-  // Prefer data-* attributes set by TG
+  // 1. Prefer data-* unix timestamp set by TG Web K
   const ts = timeEl.getAttribute("data-timestamp") ?? timeEl.getAttribute("data-time");
   if (ts) {
     const n = Number(ts);
-    // TG stores seconds; anything < 1e10 is seconds
     return n < 1e10 ? n * 1000 : n;
   }
 
-  // Fall back to title attribute (e.g. "12:34")
-  const title = timeEl.getAttribute("title") ?? "";
-  const parsed = Date.parse(title);
-  return isNaN(parsed) ? Date.now() : parsed;
+  // 2. TG Web A: title attribute on .message-time holds the full localised date string
+  //    e.g. "Jun 5, 2024, 12:33 AM" — reliable enough for a stable ID
+  const titleSources = [
+    timeEl.getAttribute("title"),
+    // .MessageMeta parent may carry the title instead
+    timeEl.closest(".MessageMeta")?.getAttribute("title"),
+    timeEl.closest("[title]")?.getAttribute("title"),
+  ];
+  for (const t of titleSources) {
+    if (t) {
+      const parsed = Date.parse(t);
+      if (!isNaN(parsed)) return parsed;
+    }
+  }
+
+  // 3. Last resort: text content looks like "HH:MM" — unusable alone for a date,
+  //    so we fall back to now (dedup still works via text fingerprint)
+  return Date.now();
 }
 
 function detectType(bubble: Element): MessageType {
@@ -160,7 +218,10 @@ function extractSenderId(bubble: Element): string | undefined {
 }
 
 function extractSenderName(bubble: Element): string | undefined {
-  const el = bubble.querySelector(".peer-title, .sender-title, .name");
+  // /k/ uses .peer-title; /a/ uses .message-title or .title inside the bubble
+  const el = bubble.querySelector(
+    ".peer-title, .sender-title, .message-title, .name.peer-title, .name"
+  );
   return el?.textContent?.trim() || undefined;
 }
 

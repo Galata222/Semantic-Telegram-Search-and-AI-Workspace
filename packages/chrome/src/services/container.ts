@@ -9,14 +9,13 @@ import {
 import { HotStore } from "../storage/hot-store.js";
 import { chromeAdapter } from "../adapter/ChromeAdapter.js";
 import { LocalExtractiveProvider } from "./LocalExtractiveProvider.js";
+import { TransformersEmbeddingProvider } from "./TransformersEmbeddingProvider.js";
+import { getSettings } from "../storage/settings-store.js";
 import { createLogger } from "@telegram-search/shared";
+import { AI_LEVELS } from "@telegram-search/shared";
 
 const log = createLogger("container");
 
-/**
- * Composition root — wires all services together.
- * Created once per service-worker activation and reused until termination.
- */
 export class ServiceContainer {
   readonly store = new HotStore();
   readonly embeddingQueue = new EmbeddingQueueService();
@@ -26,18 +25,46 @@ export class ServiceContainer {
   readonly importer = new ImportService(this.indexer);
   readonly summary = new SummaryService(this.store, new LocalExtractiveProvider());
 
+  // Set when Level 2+ is activated
+  embeddingProvider: TransformersEmbeddingProvider | null = null;
+
   constructor() {
     log.info("ServiceContainer initialized");
+    // Re-activate embedding pipeline if Level 2+ was already configured
+    // before this service-worker activation (SW can be killed and restarted)
+    void this._autoActivate();
+  }
+
+  /** Wire in the embedding provider and register the write-back callback. */
+  activateEmbeddings(): void {
+    if (this.embeddingProvider) return; // idempotent
+    this.embeddingProvider = new TransformersEmbeddingProvider();
+    this.embeddingQueue.setProvider(
+      this.embeddingProvider,
+      async (messageId, vector) => {
+        const msg = await this.store.getMessage(messageId);
+        if (msg) await this.store.putMessage({ ...msg, embedding: vector });
+      },
+    );
+    // Trigger model warm-up in the background so the first search isn't slow
+    void this.embeddingProvider.warmup().catch(() => {});
+    log.info("Embedding provider activated");
+  }
+
+  private async _autoActivate(): Promise<void> {
+    try {
+      const settings = await getSettings();
+      if (settings.aiLevel >= AI_LEVELS.SEMANTIC_RERANK) {
+        this.activateEmbeddings();
+      }
+    } catch {
+      // Settings read failure — embeddings stay off
+    }
   }
 }
 
 let _instance: ServiceContainer | null = null;
 
-/**
- * Returns the singleton container, creating it on first call.
- * Safe to call on every message handler — the SW reconstructs the container
- * after termination and Dexie re-opens the same underlying IndexedDB.
- */
 export function getContainer(): ServiceContainer {
   if (!_instance) _instance = new ServiceContainer();
   return _instance;

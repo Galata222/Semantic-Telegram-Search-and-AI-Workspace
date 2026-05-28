@@ -30,12 +30,17 @@ export class ImportService {
       throw new ImportError("Invalid Telegram export JSON", { cause: err });
     }
 
-    if (!parsed.messages || !Array.isArray(parsed.messages)) {
-      throw new ImportError("Export file missing messages array");
+    // Normalise both export shapes into a flat list of chat segments
+    const chats = extractChatSegments(parsed);
+    if (chats.length === 0) {
+      throw new ImportError(
+        "Export file missing messages. Expected { messages: [...] } or { chats: { list: [...] } }."
+      );
     }
 
+    const totalMessages = chats.reduce((n, c) => n + c.messages.length, 0);
     const progress: ImportProgress = {
-      total: parsed.messages.length,
+      total: totalMessages,
       processed: 0,
       added: 0,
       skipped: 0,
@@ -43,33 +48,49 @@ export class ImportService {
     };
 
     const CHUNK = 50;
-    for (let i = 0; i < parsed.messages.length; i += CHUNK) {
-      const chunk = parsed.messages.slice(i, i + CHUNK);
-      const mapped = chunk.flatMap((raw) => {
-        try {
-          return [mapExportMessage(raw, parsed.name ?? "import", parsed.id ?? "0")];
-        } catch {
-          progress.errors++;
-          return [];
-        }
-      });
+    for (const { chatId, chatName, messages } of chats) {
+      for (let i = 0; i < messages.length; i += CHUNK) {
+        const chunk = messages.slice(i, i + CHUNK);
+        const mapped = chunk.flatMap((raw) => {
+          try {
+            return [mapExportMessage(raw, chatName, chatId)];
+          } catch {
+            progress.errors++;
+            return [];
+          }
+        });
 
-      const result = await this.indexer.indexBatch(mapped);
-      progress.added += result.added;
-      progress.skipped += result.skipped;
-      progress.processed += chunk.length;
-      onProgress?.(progress);
+        const result = await this.indexer.indexBatch(mapped);
+        progress.added += result.added;
+        progress.skipped += result.skipped;
+        progress.processed += chunk.length;
+        onProgress?.(progress);
+      }
     }
 
     return progress;
   }
 }
 
-interface TelegramExport {
-  id?: string;
+/** Single-chat export: { name, id, messages: [...] } */
+interface TelegramSingleChatExport {
+  id?: string | number;
   name?: string;
   messages: TelegramExportMessage[];
 }
+
+/** Full-account export: { chats: { list: [ { name, id, messages }, ... ] } } */
+interface TelegramFullExport {
+  chats?: {
+    list?: TelegramSingleChatExport[];
+  };
+  // May also contain a top-level messages array (older export versions)
+  messages?: TelegramExportMessage[];
+  name?: string;
+  id?: string | number;
+}
+
+type TelegramExport = TelegramFullExport;
 
 interface TelegramExportMessage {
   id: number;
@@ -83,6 +104,47 @@ interface TelegramExportMessage {
 interface TelegramTextEntity {
   type: string;
   text: string;
+}
+
+interface ChatSegment {
+  chatId: string;
+  chatName: string;
+  messages: TelegramExportMessage[];
+}
+
+/**
+ * Flatten either export shape into a uniform list of chat segments.
+ *
+ * Shape A — single chat:  { name, id, messages: [...] }
+ * Shape B — full account: { chats: { list: [ { name, id, messages }, ... ] } }
+ */
+function extractChatSegments(parsed: TelegramExport): ChatSegment[] {
+  const segments: ChatSegment[] = [];
+
+  // Shape B — full-account export
+  if (parsed.chats?.list && Array.isArray(parsed.chats.list)) {
+    for (const chat of parsed.chats.list) {
+      if (Array.isArray(chat.messages) && chat.messages.length > 0) {
+        segments.push({
+          chatId: String(chat.id ?? "unknown"),
+          chatName: chat.name ?? String(chat.id ?? "import"),
+          messages: chat.messages,
+        });
+      }
+    }
+    return segments;
+  }
+
+  // Shape A — single-chat export (or older format with top-level messages)
+  if (Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+    segments.push({
+      chatId: String(parsed.id ?? "import"),
+      chatName: parsed.name ?? "import",
+      messages: parsed.messages,
+    });
+  }
+
+  return segments;
 }
 
 function mapExportMessage(

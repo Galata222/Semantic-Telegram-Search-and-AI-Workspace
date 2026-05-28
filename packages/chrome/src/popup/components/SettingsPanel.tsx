@@ -1,9 +1,11 @@
 import { useSettings } from "../hooks/useSettings.js";
+import { useEmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
 import { DataManagement } from "./DataManagement.js";
 import { AI_LEVELS } from "@telegram-search/shared";
 
 export function SettingsPanel(): JSX.Element {
   const { settings, update } = useSettings();
+  const embedStatus = useEmbeddingStatus();
 
   if (!settings) {
     return <p style={{ color: "#999", fontSize: 13 }}>Loading settings…</p>;
@@ -66,6 +68,11 @@ export function SettingsPanel(): JSX.Element {
             ))}
           </div>
         </div>
+
+        {/* Embedding model status — shown when Level 2+ is selected */}
+        {settings.aiLevel >= AI_LEVELS.SEMANTIC_RERANK && (
+          <EmbeddingStatusCard status={embedStatus} />
+        )}
       </Section>
 
       <Section title="Privacy">
@@ -188,3 +195,59 @@ function NumberInput({
 }
 
 const labelStyle: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "#444" };
+
+// ── Embedding status card ─────────────────────────────────────────────────────
+
+import type { EmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
+
+function EmbeddingStatusCard({ status }: { status: EmbeddingStatus }): JSX.Element {
+  const { activated, modelReady, modelLoading, loadError, pendingCount } = status;
+
+  let bg = "#f0faf0";
+  let border = "#c8e6c9";
+  let icon = "✓";
+  let headline = "Embedding model ready";
+  let detail = pendingCount > 0
+    ? `${pendingCount.toLocaleString()} messages queued for embedding`
+    : "All messages embedded";
+
+  if (!activated) {
+    bg = "#f5f5f5"; border = "#e0e0e0"; icon = "⏳";
+    headline = "Activating…";
+    detail = "Reload the extension if this persists";
+  } else if (loadError) {
+    bg = "#fff3f3"; border = "#ffcdd2"; icon = "✗";
+    headline = "Model failed to load";
+    detail = loadError;
+  } else if (modelLoading) {
+    bg = "#fff8ec"; border = "#ffe0b2"; icon = "⬇";
+    headline = "Downloading embedding model";
+    detail = "~23 MB · cached after first download · may take a moment";
+  } else if (!modelReady) {
+    bg = "#fff8ec"; border = "#ffe0b2"; icon = "⏳";
+    headline = "Loading model into memory…";
+    detail = "First search will be a few seconds slower";
+  }
+
+  return (
+    <div style={{
+      marginTop: 4, padding: "8px 10px",
+      background: bg, border: `1px solid ${border}`,
+      borderRadius: 7, fontSize: 12,
+    }}>
+      <div style={{ fontWeight: 600, color: "#333", marginBottom: 2 }}>
+        <span style={{ marginRight: 5 }}>{icon}</span>{headline}
+      </div>
+      <div style={{ color: "#666", lineHeight: 1.4 }}>{detail}</div>
+      {modelLoading && (
+        <div style={{ marginTop: 6, height: 4, background: "#e0e0e0", borderRadius: 2, overflow: "hidden" }}>
+          <div style={{
+            height: "100%", width: "40%", background: "#f57c00",
+            animation: "pulse 1.5s ease-in-out infinite",
+            borderRadius: 2,
+          }} />
+        </div>
+      )}
+    </div>
+  );
+}

@@ -7,8 +7,12 @@
     "storage",
     "alarms",
     "sidePanel",
-    "tabs"
+    "tabs",
+    "offscreen"
   ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "host_permissions": [
     "https://web.telegram.org/*",
     "https://k.web.telegram.org/*"

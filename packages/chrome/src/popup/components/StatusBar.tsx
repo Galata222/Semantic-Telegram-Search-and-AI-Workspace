@@ -1,4 +1,6 @@
 import { useStats } from "../hooks/useStats.js";
+import { useSettings } from "../hooks/useSettings.js";
+import { AI_LEVELS } from "@telegram-search/shared";
 
 const WARN_PCT = 70;
 const CRIT_PCT = 90;
@@ -16,6 +18,13 @@ function fmtBytes(bytes: number): string {
 
 export function StatusBar(): JSX.Element {
   const { stats } = useStats(15_000);
+  const { settings } = useSettings();
+
+  const modeLabel =
+    !settings ? "…"
+    : settings.aiLevel >= AI_LEVELS.FULL_SEMANTIC ? "Full AI"
+    : settings.aiLevel >= AI_LEVELS.SEMANTIC_RERANK ? "Semantic"
+    : "BM25";
 
   const pct = stats ? storagePct(stats.usageBytes, stats.quotaBytes) : null;
   const isWarn = pct !== null && pct >= WARN_PCT && pct < CRIT_PCT;
@@ -68,7 +77,7 @@ export function StatusBar(): JSX.Element {
               {isCrit ? "⚠ " : isWarn ? "◐ " : ""}{pct}% storage
             </span>
           )}
-          <span style={{ color: "#aaa" }}>BM25</span>
+          <span style={{ color: "#aaa" }}>{modeLabel}</span>
         </div>
       </div>
 

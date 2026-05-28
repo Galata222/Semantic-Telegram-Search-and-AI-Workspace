@@ -28,7 +28,8 @@ export type ExtensionMessage =
   | { type: "SUMMARIZE_WORKSPACE"; payload: { workspaceId: string; hint?: string } }
   | { type: "SAVE_SUMMARY"; payload: { summary: import("@telegram-search/core").Summary } }
   | { type: "DELETE_SUMMARY"; payload: { id: string } }
-  | { type: "LIST_SUMMARIES" };
+  | { type: "LIST_SUMMARIES" }
+  | { type: "GET_EMBEDDING_STATUS" };
 
 export type ExtensionResponse<T = unknown> =
   | { ok: true; result: T }

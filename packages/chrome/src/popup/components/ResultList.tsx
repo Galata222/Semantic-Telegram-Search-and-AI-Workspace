@@ -189,9 +189,10 @@ function ResultCard({ result: r, workspaces }: { result: SearchResult; workspace
 
 function ModeBadge({ mode }: { mode: string }): JSX.Element {
   const config: Record<string, { bg: string; fg: string; label: string }> = {
-    lexical:          { bg: "#eef6ec", fg: "#4a7c59", label: "keyword" },
-    "semantic-rerank": { bg: "#eef2ff", fg: "#4a4fb5", label: "semantic" },
-    archived:          { bg: "#fef3ec", fg: "#9a5c2a", label: "archive" },
+    lexical:           { bg: "#eef6ec", fg: "#4a7c59",  label: "keyword"  },
+    "semantic-rerank": { bg: "#eef2ff", fg: "#4a4fb5",  label: "semantic" },
+    "full-semantic":   { bg: "#f3e8ff", fg: "#7c3aed",  label: "AI"       },
+    archived:          { bg: "#fef3ec", fg: "#9a5c2a",  label: "archive"  },
   };
   const { bg, fg, label } = config[mode] ?? { bg: "#f0f0f0", fg: "#888", label: mode };
   return <span style={badgeStyle(bg, fg)}>{label}</span>;

@@ -1,25 +1,32 @@
 import type { ISearchService, SearchOptions } from "../interfaces/SearchService.js";
 import type { IStorageService } from "../interfaces/StorageService.js";
-import type { SearchResponse, SearchResult } from "../models/SearchResult.js";
+import type { SearchResponse, SearchResult, RetrievalMode } from "../models/SearchResult.js";
 import type { Message } from "../models/Message.js";
 import { tokenize } from "./IndexerService.js";
+import { AI_LEVELS } from "@telegram-search/shared";
 
 const K1 = 1.5;
 const B = 0.75;
 const DEFAULT_LIMIT = 20;
 const SCAN_LIMIT = 10_000;
+// BM25 retrieves this many candidates before reranking at Level 2
+const RERANK_POOL = 150;
+// Level 3 does a full exhaustive cosine scan — raise the ceiling
+const FULL_SEMANTIC_SCAN_LIMIT = 100_000;
 
-/**
- * BM25 full-text retrieval over the hot message store.
- * Operates entirely in-process — no external index required.
- * Level 2 semantic reranking is a drop-in replacement injected at Phase 2.
- */
 export class SearchService implements ISearchService {
   constructor(private readonly storage: IStorageService) {}
 
   async search(options: SearchOptions): Promise<SearchResponse> {
     const start = Date.now();
     const queryTokens = tokenize(options.query);
+    const aiLevel = options.aiLevel ?? AI_LEVELS.LEXICAL;
+
+    // ── Level 3: pure semantic — skip BM25, full cosine scan ─────────────────
+    if (aiLevel >= AI_LEVELS.FULL_SEMANTIC && options.queryVector?.length) {
+      if (!options.query.trim()) return this.empty(options.query, start, "full-semantic");
+      return this.fullSemantic(options, queryTokens, start);
+    }
 
     if (queryTokens.length === 0) {
       return this.empty(options.query, start);
@@ -38,7 +45,6 @@ export class SearchService implements ISearchService {
     const N = docs.length;
     const avgdl = docs.reduce((s, d) => s + d.tokens.length, 0) / N || 1;
 
-    // Compute document frequencies once per query
     const df = new Map<string, number>();
     for (const { tokens } of docs) {
       for (const term of new Set(tokens)) {
@@ -50,22 +56,25 @@ export class SearchService implements ISearchService {
       .map(({ msg, tokens }) => {
         const len = tokens.length || 1;
         let score = 0;
-
         for (const term of queryTokens) {
           const tf = countOccurrences(tokens, term);
           if (tf === 0) continue;
-
           const docFreq = df.get(term) ?? 0;
           const idf = Math.log((N - docFreq + 0.5) / (docFreq + 0.5) + 1);
           const normTf = (tf * (K1 + 1)) / (tf + K1 * (1 - B + B * (len / avgdl)));
           score += idf * normTf;
         }
-
         return { msg, score };
       })
       .filter(({ score }) => score > 0)
       .sort((a, b) => b.score - a.score);
 
+    // ── Level 2: semantic reranking ───────────────────────────────────────────
+    if (aiLevel >= AI_LEVELS.SEMANTIC_RERANK && options.queryVector?.length) {
+      return this.rerank(scored, options.queryVector, options, queryTokens, start);
+    }
+
+    // ── Level 1: BM25 only ────────────────────────────────────────────────────
     const limit = options.limit ?? DEFAULT_LIMIT;
     const offset = options.offset ?? 0;
     const page = scored.slice(offset, offset + limit);
@@ -83,6 +92,50 @@ export class SearchService implements ISearchService {
       totalFound: scored.length,
       durationMs: Date.now() - start,
       mode: "lexical",
+    };
+  }
+
+  private rerank(
+    scored: { msg: Message; score: number }[],
+    queryVector: number[],
+    options: SearchOptions,
+    queryTokens: string[],
+    start: number,
+  ): SearchResponse {
+    // Use a wider pool for reranking so BM25 doesn't prune good semantic matches
+    const pool = scored.slice(0, RERANK_POOL);
+    const maxBm25 = pool[0]?.score ?? 1;
+
+    const reranked = pool
+      .map(({ msg, score }) => {
+        const bm25Norm = maxBm25 > 0 ? score / maxBm25 : 0;
+        const semantic = msg.embedding ? dotProduct(queryVector, msg.embedding) : null;
+        // When embedding is available: 70 % semantic + 30 % BM25
+        // When not yet embedded: fall back to BM25 score only
+        const finalScore = semantic !== null
+          ? 0.3 * bm25Norm + 0.7 * semantic
+          : bm25Norm;
+        return { msg, score: finalScore, hasEmbedding: semantic !== null };
+      })
+      .sort((a, b) => b.score - a.score);
+
+    const limit = options.limit ?? DEFAULT_LIMIT;
+    const offset = options.offset ?? 0;
+    const page = reranked.slice(offset, offset + limit);
+
+    const results: SearchResult[] = page.map(({ msg, score }) => ({
+      message: msg,
+      score,
+      mode: "semantic-rerank",
+      snippet: buildSnippet(msg.text, queryTokens),
+    }));
+
+    return {
+      query: options.query,
+      results,
+      totalFound: reranked.length,
+      durationMs: Date.now() - start,
+      mode: "semantic-rerank",
     };
   }
 
@@ -105,9 +158,50 @@ export class SearchService implements ISearchService {
     return suggestions;
   }
 
-  private async getCandidates(options: SearchOptions): Promise<Message[]> {
-    const f = options.filters;
+  private async fullSemantic(
+    options: SearchOptions,
+    queryTokens: string[],
+    start: number,
+  ): Promise<SearchResponse> {
+    const queryVector = options.queryVector!;
+    const candidates = await this.getCandidates(options, FULL_SEMANTIC_SCAN_LIMIT);
 
+    // Keep only messages that have been embedded
+    const embedded = candidates.filter(
+      (msg): msg is Message & { embedding: number[] } =>
+        Array.isArray(msg.embedding) && msg.embedding.length > 0,
+    );
+
+    if (embedded.length === 0) {
+      return this.empty(options.query, start, "full-semantic");
+    }
+
+    const scored = embedded
+      .map((msg) => ({ msg, score: dotProduct(queryVector, msg.embedding) }))
+      .sort((a, b) => b.score - a.score);
+
+    const limit = options.limit ?? DEFAULT_LIMIT;
+    const offset = options.offset ?? 0;
+    const page = scored.slice(offset, offset + limit);
+
+    const results: SearchResult[] = page.map(({ msg, score }) => ({
+      message: msg,
+      score,
+      mode: "full-semantic",
+      snippet: buildSnippet(msg.text, queryTokens),
+    }));
+
+    return {
+      query: options.query,
+      results,
+      totalFound: scored.length,
+      durationMs: Date.now() - start,
+      mode: "full-semantic",
+    };
+  }
+
+  private async getCandidates(options: SearchOptions, scanLimit = SCAN_LIMIT): Promise<Message[]> {
+    const f = options.filters;
     let msgs: Message[];
 
     if (f?.chatIds && f.chatIds.length > 0) {
@@ -117,7 +211,7 @@ export class SearchService implements ISearchService {
       msgs = applyDateFilter(groups.flat(), f.dateFrom, f.dateTo);
     } else {
       msgs = await this.storage.getAllMessages({
-        limit: SCAN_LIMIT,
+        limit: scanLimit,
         ...(f?.dateFrom !== undefined && { dateFrom: f.dateFrom }),
         ...(f?.dateTo !== undefined && { dateTo: f.dateTo }),
       });
@@ -136,9 +230,19 @@ export class SearchService implements ISearchService {
     return msgs;
   }
 
-  private empty(query: string, start: number): SearchResponse {
-    return { query, results: [], totalFound: 0, durationMs: Date.now() - start, mode: "lexical" };
+  private empty(query: string, start: number, mode: RetrievalMode = "lexical"): SearchResponse {
+    return { query, results: [], totalFound: 0, durationMs: Date.now() - start, mode };
   }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/** Dot product of two vectors (correct for L2-normalised embeddings = cosine sim). */
+function dotProduct(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  let sum = 0;
+  for (let i = 0; i < len; i++) sum += (a[i] as number) * (b[i] as number);
+  return sum;
 }
 
 function countOccurrences(tokens: string[], term: string): number {

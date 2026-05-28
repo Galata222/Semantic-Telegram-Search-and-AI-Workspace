@@ -16,6 +16,8 @@ export interface SearchOptions {
   readonly limit?: number;
   readonly offset?: number;
   readonly aiLevel?: AiLevel;
+  /** Pre-computed query embedding injected by the handler for Level 2+ reranking. */
+  readonly queryVector?: number[];
 }
 
 export interface ISearchService {

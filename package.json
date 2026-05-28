@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "workspaces": ["packages/*"],
   "scripts": {
-    "build": "turbo run build",
-    "dev": "turbo run dev --parallel",
+    "build": "npm run build -w packages/chrome",
+    "dev": "npm run dev -w packages/chrome",
     "lint": "eslint packages/*/src --ext .ts,.tsx",
     "typecheck": "tsc --build",
     "test": "vitest run",

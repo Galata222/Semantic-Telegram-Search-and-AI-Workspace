@@ -1,6 +1,6 @@
 import type { Message } from "./Message.js";
 
-export type RetrievalMode = "lexical" | "semantic-rerank" | "archived";
+export type RetrievalMode = "lexical" | "semantic-rerank" | "full-semantic" | "archived";
 
 export interface SearchResult {
   readonly message: Message;

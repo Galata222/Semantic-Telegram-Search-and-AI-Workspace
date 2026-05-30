@@ -25,16 +25,19 @@ const CHAT_ROOT_CANDIDATES = [
 let observer: MutationObserver | null = null;
 let activeRoot: Element | null = null;
 let currentChatId: string | null = null;
+let stopped = false;
 
 // Batching buffer — flush every 600 ms to avoid flooding the SW
 const pending: ParsedMessage[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleSend(messages: ParsedMessage[]): void {
+  if (stopped) return;
   pending.push(...messages);
   if (flushTimer) return;
   flushTimer = setTimeout(() => {
     flushTimer = null;
+    if (stopped) return;
     const batch = pending.splice(0, pending.length);
     if (batch.length === 0) return;
     void sendBatch(batch);
@@ -42,11 +45,47 @@ function scheduleSend(messages: ParsedMessage[]): void {
 }
 
 async function sendBatch(messages: ParsedMessage[]): Promise<void> {
+  if (stopped) return;
+  if (!hasLiveRuntime()) {
+    stopObserver();
+    return;
+  }
+
   try {
     await chrome.runtime.sendMessage({ type: "INDEX_BATCH", payload: { messages } });
   } catch (err) {
+    if (isExtensionContextInvalidated(err)) {
+      stopObserver();
+      return;
+    }
     log.warn("Could not reach SW:", err);
   }
+}
+
+function stopObserver(): void {
+  stopped = true;
+  observer?.disconnect();
+  observer = null;
+  activeRoot = null;
+  pending.splice(0, pending.length);
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  window.removeEventListener("hashchange", handleHashChange);
+}
+
+function hasLiveRuntime(): boolean {
+  try {
+    return Boolean(chrome.runtime?.id);
+  } catch {
+    return false;
+  }
+}
+
+function isExtensionContextInvalidated(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /extension context invalidated/i.test(message);
 }
 
 function findRoot(): Element {
@@ -73,6 +112,7 @@ function findAncestorRoot(el: Element): Element {
 }
 
 function startObserver(root: Element): void {
+  if (stopped) return;
   if (observer) observer.disconnect();
   activeRoot = root;
 
@@ -82,6 +122,7 @@ function startObserver(root: Element): void {
   if (initial.length > 0) scheduleSend(initial);
 
   observer = new MutationObserver((mutations) => {
+    if (stopped) return;
     const newMessages: ParsedMessage[] = [];
     for (const mutation of mutations) {
       if (mutation.type !== "childList") continue;
@@ -104,6 +145,7 @@ function startObserver(root: Element): void {
 }
 
 function tryStart(attempts = 0): void {
+  if (stopped) return;
   const root = findRoot();
   const ctx = v1Extractor.extractChatContext();
   currentChatId = ctx?.chatId ?? null;
@@ -113,6 +155,7 @@ function tryStart(attempts = 0): void {
   // better root as the SPA finishes rendering — check every 2 s up to 20 s.
   if (root === document.body && attempts < 10) {
     setTimeout(() => {
+      if (stopped) return;
       const betterRoot = findRoot();
       if (betterRoot !== document.body) {
         log.info("Upgrading root to", betterRoot.className);
@@ -125,14 +168,49 @@ function tryStart(attempts = 0): void {
 }
 
 // Re-attach when user navigates to a different chat
-window.addEventListener("hashchange", () => {
+function handleHashChange(): void {
+  if (stopped) return;
   const ctx = v1Extractor.extractChatContext();
   if (ctx?.chatId === currentChatId) return;
   currentChatId = ctx?.chatId ?? null;
   log.debug("Chat navigated →", currentChatId);
   setTimeout(() => {
+    if (stopped) return;
     startObserver(findRoot());
   }, 800);
+}
+
+window.addEventListener("hashchange", handleHashChange);
+
+// Handle navigation commands from the background (e.g. "Open in Telegram" from search results)
+chrome.runtime.onMessage.addListener((message: { type: string; payload?: unknown }) => {
+  if (message.type !== "NAVIGATE_TO_CHAT") return false;
+  const { hash, chatName } = message.payload as { hash: string; chatName?: string };
+  if (!hash) return false;
+
+  // Set the hash within the page's JS context so the router picks up the hashchange event.
+  // Works for K client (all IDs) and A client (username-based IDs like #@channelname).
+  window.location.hash = hash;
+
+  // Telegram Web A (/a/) is a React SPA that ignores hash changes for numeric peer IDs.
+  // Fall back to finding the chat by name in the left panel and clicking it directly.
+  const isAClient = window.location.pathname.startsWith('/a');
+  if (isAClient && chatName) {
+    setTimeout(() => {
+      // telegram-tt renders chat rows as .ListItem-button elements in the left panel.
+      // Each row contains the chat title in a .title or .peer-title descendant.
+      const rows = document.querySelectorAll<HTMLElement>('.ListItem-button');
+      for (const row of rows) {
+        const titleEl = row.querySelector<HTMLElement>('.title, .fullName, .peer-title, h3');
+        if (titleEl && titleEl.textContent?.trim().toLowerCase() === chatName.toLowerCase()) {
+          row.click();
+          return;
+        }
+      }
+    }, 80);
+  }
+
+  return false;
 });
 
 tryStart();

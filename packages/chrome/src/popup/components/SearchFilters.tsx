@@ -2,13 +2,19 @@ import { useState, useEffect } from "react";
 import type { Workspace } from "@telegram-search/core";
 import type { SearchFilterState } from "../hooks/useSearch.js";
 
+type ChatInfo = {
+  readonly id: string;
+  readonly name: string;
+  readonly messageCount?: number;
+};
+
 const MESSAGE_TYPES = [
-  { value: "text", label: "Text" },
-  { value: "photo", label: "Photo" },
-  { value: "document", label: "File" },
-  { value: "link", label: "Link" },
-  { value: "voice", label: "Voice" },
-  { value: "video", label: "Video" },
+  { value: "text",     label: "Text"  },
+  { value: "photo",    label: "Photo" },
+  { value: "document", label: "File"  },
+  { value: "link",     label: "Link"  },
+  { value: "voice",    label: "Voice" },
+  { value: "video",    label: "Video" },
 ] as const;
 
 interface Props {
@@ -19,15 +25,15 @@ interface Props {
 
 export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.Element {
   const [open, setOpen] = useState(false);
-  const [chatIds, setChatIds] = useState<string[]>([]);
+  const [chats, setChats] = useState<ChatInfo[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
 
   useEffect(() => {
     chrome.runtime
-      .sendMessage({ type: "GET_CHAT_IDS" })
+      .sendMessage({ type: "GET_CHATS" })
       .then((res: unknown) => {
-        const r = res as { ok: boolean; result: string[] };
-        if (r.ok) setChatIds(r.result);
+        const r = res as { ok: boolean; result: ChatInfo[] };
+        if (r.ok) setChats(r.result.map(normalizeChatInfo));
       })
       .catch(() => {});
 
@@ -67,14 +73,23 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
   };
 
   return (
-    <div style={{ marginTop: 6 }}>
+    <div style={{ marginTop: 7 }}>
       {/* Toggle row */}
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
         <button onClick={() => setOpen((o) => !o)} style={toggleBtnStyle}>
-          <span style={{ fontSize: 12 }}>{open ? "▲" : "▼"}</span>
-          {" Filters"}
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+            <line x1="4" y1="6" x2="20" y2="6"/>
+            <line x1="8" y1="12" x2="16" y2="12"/>
+            <line x1="12" y1="18" x2="12" y2="18" strokeWidth="3"/>
+          </svg>
+          Filters
           {activeCount > 0 && (
-            <span style={badgeStyle}>{activeCount}</span>
+            <span style={{
+              background: "#2AABEE", color: "#fff", borderRadius: 8,
+              fontSize: 10, fontWeight: 700, padding: "1px 5px", marginLeft: 2,
+            }}>
+              {activeCount}
+            </span>
           )}
         </button>
         {activeCount > 0 && (
@@ -86,7 +101,16 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
 
       {/* Collapsible panel */}
       {open && (
-        <div style={panelStyle}>
+        <div style={{
+          marginTop: 8,
+          padding: "10px 12px",
+          border: "1px solid #E8ECF0",
+          borderRadius: 10,
+          background: "#FAFBFC",
+          display: "flex",
+          flexDirection: "column",
+          gap: 12,
+        }}>
           {/* Message type pills */}
           <FilterSection label="Type">
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
@@ -104,30 +128,24 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
           {/* Date range */}
           <FilterSection label="Date range">
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <DateInput
-                label="From"
-                value={filters.dateFrom}
-                onChange={(v) => set({ dateFrom: v })}
-              />
-              <span style={{ color: "#aaa", fontSize: 12 }}>→</span>
-              <DateInput
-                label="To"
-                value={filters.dateTo}
-                onChange={(v) => set({ dateTo: v })}
-              />
+              <DateInput label="From" value={filters.dateFrom} onChange={(v) => set({ dateFrom: v })} />
+              <span style={{ color: "#C5C9CE", fontSize: 12 }}>→</span>
+              <DateInput label="To" value={filters.dateTo} onChange={(v) => set({ dateTo: v })} />
             </div>
           </FilterSection>
 
           {/* Chat filter */}
-          {chatIds.length > 0 && (
+          {chats.length > 0 && (
             <FilterSection label="Chats">
-              <div style={scrollListStyle}>
-                {chatIds.map((id) => (
+              <div style={{ maxHeight: 100, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
+                {chats.map((chat) => (
                   <CheckRow
-                    key={id}
-                    label={id}
-                    checked={filters.chatIds.includes(id)}
-                    onChange={() => toggleChat(id)}
+                    key={chat.id}
+                    label={chat.name}
+                    detail={getChatDetail(chat)}
+                    title={`${chat.name} (${chat.id})`}
+                    checked={filters.chatIds.includes(chat.id)}
+                    onChange={() => toggleChat(chat.id)}
                   />
                 ))}
               </div>
@@ -137,21 +155,16 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
           {/* Workspace filter */}
           {workspaces.length > 0 && (
             <FilterSection label="Workspaces">
-              <div style={scrollListStyle}>
+              <div style={{ maxHeight: 100, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
                 {workspaces.map((ws) => (
-                  <CheckRow
-                    key={ws.id}
-                    label={ws.name}
-                    checked={filters.workspaceIds.includes(ws.id)}
-                    onChange={() => toggleWorkspace(ws.id)}
-                  />
+                  <CheckRow key={ws.id} label={ws.name} checked={filters.workspaceIds.includes(ws.id)} onChange={() => toggleWorkspace(ws.id)} />
                 ))}
               </div>
             </FilterSection>
           )}
 
-          {workspaces.length === 0 && chatIds.length === 0 && (
-            <p style={{ margin: 0, fontSize: 12, color: "#aaa" }}>
+          {workspaces.length === 0 && chats.length === 0 && (
+            <p style={{ margin: 0, fontSize: 12, color: "#9AA1A9" }}>
               Index some messages to see chat and workspace filters.
             </p>
           )}
@@ -161,12 +174,39 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
   );
 }
 
-// ── Sub-components ───────────────────────────────────────────────────────────
+function normalizeChatInfo(chat: ChatInfo): ChatInfo {
+  const id = chat.id.trim();
+  const name = chat.name.trim();
+  return {
+    ...chat,
+    id,
+    name: name.length > 0 && !isChatIdLabel(name, id) ? name : formatChatFallback(id),
+  };
+}
+
+function isChatIdLabel(name: string, chatId: string): boolean {
+  const normalize = (value: string) => value.trim().replace(/^@/, "").toLowerCase();
+  return normalize(name) === normalize(chatId);
+}
+
+function formatChatFallback(chatId: string): string {
+  if (!chatId) return "Unknown chat";
+  if (/^-?\d+$/.test(chatId)) return "Unknown chat";
+  return chatId.startsWith("@") ? chatId : `@${chatId}`;
+}
+
+function getChatDetail(chat: ChatInfo): string | undefined {
+  if (chat.name === "Unknown chat") return chat.id;
+  if (chat.messageCount !== undefined) {
+    return `${chat.messageCount.toLocaleString()} ${chat.messageCount === 1 ? "message" : "messages"}`;
+  }
+  return undefined;
+}
 
 function FilterSection({ label, children }: { label: string; children: React.ReactNode }): JSX.Element {
   return (
     <div>
-      <div style={{ fontSize: 10, fontWeight: 700, color: "#888", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 5 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: "#9AA1A9", textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 6 }}>
         {label}
       </div>
       {children}
@@ -179,14 +219,15 @@ function Pill({ label, active, onClick }: { label: string; active: boolean; onCl
     <button
       onClick={onClick}
       style={{
-        padding: "3px 10px",
-        borderRadius: 12,
-        border: `1.5px solid ${active ? "#0088cc" : "#ddd"}`,
-        background: active ? "#e8f4fb" : "#fff",
-        color: active ? "#0088cc" : "#555",
-        fontSize: 12,
+        padding: "3px 11px",
+        borderRadius: 14,
+        border: `1.5px solid ${active ? "#2AABEE" : "#DDE1E7"}`,
+        background: active ? "#E8F4FB" : "#fff",
+        color: active ? "#2AABEE" : "#555",
+        fontSize: 13,
         cursor: "pointer",
         fontWeight: active ? 600 : 400,
+        transition: "all 0.15s",
       }}
     >
       {label}
@@ -194,44 +235,49 @@ function Pill({ label, active, onClick }: { label: string; active: boolean; onCl
   );
 }
 
-function CheckRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: () => void }): JSX.Element {
+function CheckRow({
+  label,
+  detail,
+  title,
+  checked,
+  onChange,
+}: {
+  label: string;
+  detail?: string | undefined;
+  title?: string | undefined;
+  checked: boolean;
+  onChange: () => void;
+}): JSX.Element {
   return (
-    <label style={{ display: "flex", gap: 7, alignItems: "center", cursor: "pointer", padding: "2px 0" }}>
+    <label style={{ display: "flex", gap: 7, alignItems: "center", cursor: "pointer", padding: "3px 0" }}>
       <input
         type="checkbox"
         checked={checked}
         onChange={onChange}
-        style={{ width: 13, height: 13, cursor: "pointer", flexShrink: 0 }}
+        style={{ width: 13, height: 13, cursor: "pointer", flexShrink: 0, accentColor: "#2AABEE" }}
       />
       <span
-        style={{
-          fontSize: 12, color: "#333", overflow: "hidden",
-          textOverflow: "ellipsis", whiteSpace: "nowrap",
-        }}
-        title={label}
+        style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 1, lineHeight: 1.2 }}
+        title={title ?? label}
       >
-        {label}
+        <span style={{ fontSize: 13, color: "#333", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {label}
+        </span>
+        {detail && (
+          <span style={{ fontSize: 11, color: "#9AA1A9", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {detail}
+          </span>
+        )}
       </span>
     </label>
   );
 }
 
-function DateInput({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: number | undefined;
-  onChange: (v: number | undefined) => void;
-}): JSX.Element {
-  const dateStr = value !== undefined
-    ? new Date(value).toISOString().slice(0, 10)
-    : "";
-
+function DateInput({ label, value, onChange }: { label: string; value: number | undefined; onChange: (v: number | undefined) => void }): JSX.Element {
+  const dateStr = value !== undefined ? new Date(value).toISOString().slice(0, 10) : "";
   return (
     <div style={{ flex: 1 }}>
-      <label style={{ fontSize: 10, color: "#888", display: "block", marginBottom: 2 }}>{label}</label>
+      <label style={{ fontSize: 11, color: "#9AA1A9", display: "block", marginBottom: 3 }}>{label}</label>
       <input
         type="date"
         value={dateStr}
@@ -240,41 +286,35 @@ function DateInput({
           onChange(d);
         }}
         style={{
-          width: "100%", fontSize: 12, padding: "4px 6px",
-          border: "1px solid #ddd", borderRadius: 5,
-          boxSizing: "border-box", color: "#333",
+          width: "100%", fontSize: 13, padding: "5px 7px",
+          border: "1px solid #DDE1E7", borderRadius: 7,
+          boxSizing: "border-box", color: "#333", outline: "none",
+          accentColor: "#2AABEE",
         }}
       />
     </div>
   );
 }
 
-// ── Styles ────────────────────────────────────────────────────────────────────
-
 const toggleBtnStyle: React.CSSProperties = {
-  background: "none", border: "1px solid #ddd", borderRadius: 5,
-  padding: "3px 10px", fontSize: 12, color: "#555", cursor: "pointer",
-  display: "flex", alignItems: "center", gap: 4,
+  background: "none",
+  border: "1px solid #DDE1E7",
+  borderRadius: 8,
+  padding: "5px 11px",
+  fontSize: 13,
+  color: "#555",
+  cursor: "pointer",
+  display: "flex",
+  alignItems: "center",
+  gap: 5,
 };
 
 const clearBtnStyle: React.CSSProperties = {
-  background: "none", border: "none", fontSize: 11, color: "#0088cc",
-  cursor: "pointer", padding: "2px 4px", textDecoration: "underline",
-};
-
-const badgeStyle: React.CSSProperties = {
-  background: "#0088cc", color: "#fff", borderRadius: 8,
-  fontSize: 10, fontWeight: 700, padding: "1px 5px", marginLeft: 2,
-};
-
-const panelStyle: React.CSSProperties = {
-  marginTop: 8, padding: "10px 12px",
-  border: "1px solid #e8e8e8", borderRadius: 8,
-  background: "#fafafa",
-  display: "flex", flexDirection: "column", gap: 12,
-};
-
-const scrollListStyle: React.CSSProperties = {
-  maxHeight: 100, overflowY: "auto",
-  display: "flex", flexDirection: "column", gap: 1,
+  background: "none",
+  border: "none",
+  fontSize: 12,
+  color: "#2AABEE",
+  cursor: "pointer",
+  padding: "2px 4px",
+  textDecoration: "underline",
 };

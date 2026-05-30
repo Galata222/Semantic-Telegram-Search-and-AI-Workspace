@@ -35,6 +35,15 @@ let _loading = false;
 let _ready = false;
 let _error: string | null = null;
 let _initPromise: Promise<void> | null = null;
+const _ports = new Set<chrome.runtime.Port>();
+
+function safePost(port: chrome.runtime.Port, message: object): void {
+  try {
+    port.postMessage(message);
+  } catch (err) {
+    console.warn("[offscreen] Could not post embedding response:", err);
+  }
+}
 
 function startLoading(): Promise<void> {
   if (_initPromise) return _initPromise;
@@ -64,9 +73,14 @@ function startLoading(): Promise<void> {
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== PORT_NAME) return;
 
+  _ports.add(port);
+  port.onDisconnect.addListener(() => {
+    _ports.delete(port);
+  });
+
   port.onMessage.addListener((message: EmbedMessage) => {
     if (message.type === "EMBED_STATUS") {
-      port.postMessage({
+      safePost(port, {
         id: message.id,
         ok: _error === null,
         ready: _ready,
@@ -90,7 +104,7 @@ chrome.runtime.onConnect.addListener((port) => {
             });
             vectors.push(Array.from(out.data));
           }
-          port.postMessage({
+          safePost(port, {
             id: message.id,
             ok: true,
             vectors,
@@ -99,7 +113,7 @@ chrome.runtime.onConnect.addListener((port) => {
           });
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);
-          port.postMessage({
+          safePost(port, {
             id: message.id,
             ok: false,
             error,
@@ -110,41 +124,6 @@ chrome.runtime.onConnect.addListener((port) => {
       })();
     }
   });
-});
-
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message.type === "EMBED_STATUS") {
-    sendResponse({
-      ok: _error === null,
-      ready: _ready,
-      loading: _loading,
-      error: _error ?? undefined,
-    });
-    return false;
-  }
-
-  if (message.type === "EMBED_TEXTS") {
-    void (async () => {
-      try {
-        await startLoading();
-        if (!_pipeline) throw new Error("Pipeline not ready");
-
-        const vectors: number[][] = [];
-        for (const text of message.texts as string[]) {
-          const out = await _pipeline(text.slice(0, MAX_CHARS), {
-            pooling: "mean",
-            normalize: true,
-          });
-          vectors.push(Array.from(out.data));
-        }
-        sendResponse({ ok: true, vectors, ready: true, loading: false });
-      } catch (err) {
-        const error = err instanceof Error ? err.message : String(err);
-        sendResponse({ ok: false, error, ready: false, loading: false });
-      }
-    })();
-    return true; // keep channel open for async sendResponse
-  }
 });
 
 // Start downloading the model as soon as the document opens

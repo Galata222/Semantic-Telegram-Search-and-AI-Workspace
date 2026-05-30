@@ -90,6 +90,10 @@ export function initHandlers(): void {
     return c.store.getChatIds();
   });
 
+  registerHandler("GET_CHATS", async () => {
+    return c.store.getChatInfos();
+  });
+
   // ── Workspaces ─────────────────────────────────────────────────────────────
 
   registerHandler("LIST_WORKSPACES", async () => {
@@ -220,29 +224,36 @@ export function initHandlers(): void {
 
   // ── Navigation ─────────────────────────────────────────────────────────────
 
-  registerHandler("OPEN_IN_TELEGRAM", async (payload) => {
-    const { chatId } = payload as { chatId: string; timestamp: number };
-
-    // Find an already-open Telegram Web tab (any client: /k/, /a/, /z/)
-    const [existing] = await chrome.tabs.query({ url: "https://web.telegram.org/*" });
-
-    // Preserve whichever client variant (/k/, /a/, /z/) the user already has open
+  registerHandler("OPEN_IN_TELEGRAM", async (payload, sender) => {
+    const { chatId, chatName } = payload as { chatId: string; timestamp: number; chatName?: string };
+    const existing = await findTelegramTab(sender);
     const baseUrl = existing?.url
       ? detectClientBase(existing.url)
-      : "https://web.telegram.org/k/";
-
+      : DEFAULT_TELEGRAM_BASE_URL;
+    const hash = buildTelegramChatHash(chatId);
     const url = buildTelegramChatUrl(baseUrl, chatId);
 
+    log.info("Opening Telegram result:", { chatId, hash, url });
+
     if (existing?.id !== undefined) {
-      await chrome.tabs.update(existing.id, { url, active: true });
+      await chrome.tabs.update(existing.id, { active: true });
       if (existing.windowId !== undefined) {
         await chrome.windows.update(existing.windowId, { focused: true });
       }
-      return { tabId: existing.id };
+      try {
+        await sendToContent(existing.id, { type: "NAVIGATE_TO_CHAT", payload: { hash, chatName } } as never);
+      } catch {
+        // Content script not ready — fall back to direct URL update
+        await chrome.tabs.update(existing.id, { url });
+      }
+      return { tabId: existing.id, url };
     }
 
-    const created = await chrome.tabs.create({ url });
-    return { tabId: created.id };
+    const created = await chrome.tabs.create({ url, active: true });
+    if (created.windowId !== undefined) {
+      await chrome.windows.update(created.windowId, { focused: true });
+    }
+    return { tabId: created.id, url };
   });
 
   // ── Settings ───────────────────────────────────────────────────────────────
@@ -280,11 +291,46 @@ export function initHandlers(): void {
   log.info("All handlers registered");
 }
 
+const TELEGRAM_WEB_TAB_URL = "https://web.telegram.org/*";
+const DEFAULT_TELEGRAM_BASE_URL = "https://web.telegram.org/k/";
+
+async function findTelegramTab(
+  sender: chrome.runtime.MessageSender,
+): Promise<chrome.tabs.Tab | undefined> {
+  const currentWindowTabs = await chrome.tabs.query({
+    url: TELEGRAM_WEB_TAB_URL,
+    currentWindow: true,
+  });
+  const activeCurrentWindowTab = currentWindowTabs.find((tab) => tab.active);
+  if (activeCurrentWindowTab) return activeCurrentWindowTab;
+  if (currentWindowTabs.length > 0) return currentWindowTabs[0];
+
+  if (sender.tab?.windowId !== undefined) {
+    const senderWindowTabs = await chrome.tabs.query({
+      url: TELEGRAM_WEB_TAB_URL,
+      windowId: sender.tab.windowId,
+    });
+    if (senderWindowTabs.length > 0) return senderWindowTabs[0];
+  }
+
+  const allTelegramTabs = await chrome.tabs.query({ url: TELEGRAM_WEB_TAB_URL });
+  return allTelegramTabs.find((tab) => tab.active) ?? allTelegramTabs[0];
+}
+
 /** Extract the client base URL (e.g. "https://web.telegram.org/a/") from any TG Web tab URL. */
 function detectClientBase(tabUrl: string): string {
-  // Match /k/, /a/, /z/, or /w/ variants
-  const m = tabUrl.match(/^(https:\/\/web\.telegram\.org\/[a-z]\/)/);
-  return m?.[1] ?? "https://web.telegram.org/k/";
+  try {
+    const url = new URL(tabUrl);
+    if (url.origin !== "https://web.telegram.org") {
+      return DEFAULT_TELEGRAM_BASE_URL;
+    }
+    const client = url.pathname.match(/^\/([a-z])\/?/);
+    return client?.[1]
+      ? `https://web.telegram.org/${client[1]}/`
+      : DEFAULT_TELEGRAM_BASE_URL;
+  } catch {
+    return DEFAULT_TELEGRAM_BASE_URL;
+  }
 }
 
 /** Queue all messages that lack an embedding vector for background processing. */
@@ -300,8 +346,25 @@ async function backfillEmbeddings(): Promise<void> {
 }
 
 function buildTelegramChatUrl(base: string, chatId: string): string {
-  // Numeric IDs (positive or negative) go directly as the hash fragment
-  if (/^-?\d+$/.test(chatId)) return `${base}#${chatId}`;
-  // Usernames get the @ prefix
-  return `${base}#@${chatId}`;
+  const hash = buildTelegramChatHash(chatId);
+  const url = new URL(base);
+  url.hash = hash;
+  return url.toString();
+}
+
+function buildTelegramChatHash(chatId: string): string {
+  const raw = chatId.trim();
+  if (!raw) throw new Error("Cannot open Telegram: missing chat id");
+
+  let normalized = raw;
+  if (normalized.startsWith("https://web.telegram.org/")) {
+    normalized = new URL(normalized).hash;
+  }
+
+  normalized = normalized.replace(/^#\/?/, "");
+  if (!normalized) throw new Error("Cannot open Telegram: invalid chat id");
+
+  if (normalized.startsWith("@")) return normalized;
+  if (/^-?\d+$/.test(normalized)) return normalized;
+  return `@${normalized}`;
 }

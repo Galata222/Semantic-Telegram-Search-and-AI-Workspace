@@ -2,6 +2,13 @@ import type { SearchOptions, CreateWorkspaceInput } from "@telegram-search/core"
 import type { ParsedMessage } from "../content-scripts/extractor/types.js";
 import type { Settings } from "../storage/settings-store.js";
 
+export interface ChatInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly messageCount?: number;
+  readonly latestTimestamp?: number;
+}
+
 export type ExtensionMessage =
   | { type: "INDEX_BATCH"; payload: { messages: ParsedMessage[] } }
   | { type: "SEARCH"; payload: SearchOptions }
@@ -17,12 +24,13 @@ export type ExtensionMessage =
   | { type: "IMPORT_PROGRESS_SUBSCRIBE" }
   | { type: "GET_STATS" }
   | { type: "GET_CHAT_IDS" }
+  | { type: "GET_CHATS" }
   | { type: "DELETE_CHAT_INDEX"; payload: { chatId: string } }
   | { type: "DELETE_WORKSPACE_INDEX"; payload: { workspaceId: string } }
   | { type: "CLEAR_ALL_DATA" }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; payload: Partial<Settings> }
-  | { type: "OPEN_IN_TELEGRAM"; payload: { chatId: string; timestamp: number } }
+  | { type: "OPEN_IN_TELEGRAM"; payload: { chatId: string; timestamp: number; chatName?: string } }
   | { type: "EXPORT_INDEX" }
   | { type: "SUMMARIZE_CHAT"; payload: { chatId: string; hint?: string } }
   | { type: "SUMMARIZE_WORKSPACE"; payload: { workspaceId: string; hint?: string } }

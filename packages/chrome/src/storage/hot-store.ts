@@ -2,6 +2,13 @@ import type { IStorageService, StorageUsage, MessageQuery } from "@telegram-sear
 import type { Message, IndexedFile } from "@telegram-search/core";
 import { db } from "./db.js";
 
+export interface ChatInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly messageCount: number;
+  readonly latestTimestamp: number;
+}
+
 /**
  * Phase 1 hot store — IndexedDB via Dexie.
  * getAllMessages() powers the BM25 search in SearchService.
@@ -48,6 +55,26 @@ export class HotStore implements IStorageService {
   async getChatIds(): Promise<string[]> {
     const keys = await db.messages.orderBy("chatId").uniqueKeys();
     return keys.map(String);
+  }
+
+  async getChatInfos(): Promise<ChatInfo[]> {
+    const keys = await db.messages.orderBy("chatId").uniqueKeys();
+    const chatIds = keys.map(String);
+    const infos = await Promise.all(
+      chatIds.map(async (id) => {
+        const messages = await db.messages.where("chatId").equals(id).toArray();
+        return {
+          id,
+          name: chooseChatDisplayName(id, messages),
+          messageCount: messages.length,
+          latestTimestamp: messages.reduce((latest, msg) => Math.max(latest, msg.timestamp), 0),
+        };
+      })
+    );
+    return infos.sort((a, b) => {
+      const byName = a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      return byName !== 0 ? byName : a.id.localeCompare(b.id);
+    });
   }
 
   async deleteMessage(id: string): Promise<void> {
@@ -108,4 +135,31 @@ export class HotStore implements IStorageService {
       db.coldChunks.clear(),
     ]);
   }
+}
+
+function chooseChatDisplayName(chatId: string, messages: Message[]): string {
+  let latestNamedChat: { name: string; timestamp: number } | undefined;
+  for (const msg of messages) {
+    const name = msg.chatName.trim();
+    if (!name || isChatIdLabel(name, chatId)) continue;
+    if (!latestNamedChat || msg.timestamp > latestNamedChat.timestamp) {
+      latestNamedChat = { name, timestamp: msg.timestamp };
+    }
+  }
+
+  if (latestNamedChat) return latestNamedChat.name;
+
+  return formatChatFallback(chatId);
+}
+
+function isChatIdLabel(name: string, chatId: string): boolean {
+  const normalize = (value: string) => value.trim().replace(/^@/, "").toLowerCase();
+  return normalize(name) === normalize(chatId);
+}
+
+function formatChatFallback(chatId: string): string {
+  const trimmed = chatId.trim();
+  if (!trimmed) return "Unknown chat";
+  if (/^-?\d+$/.test(trimmed)) return "Unknown chat";
+  return trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
 }

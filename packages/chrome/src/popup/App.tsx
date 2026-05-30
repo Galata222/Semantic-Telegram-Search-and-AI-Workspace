@@ -21,13 +21,21 @@ function storagePctApp(usageBytes?: number, quotaBytes?: number): number | null 
 
 type Tab = "search" | "workspaces" | "ai" | "import" | "settings";
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: "search", label: "Search" },
-  { id: "workspaces", label: "Spaces" },
-  { id: "ai", label: "AI" },
-  { id: "import", label: "Import" },
-  { id: "settings", label: "Settings" },
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: "search",     label: "Search",   icon: "🔍" },
+  { id: "workspaces", label: "Spaces",   icon: "📁" },
+  { id: "ai",         label: "AI",       icon: "✨" },
+  { id: "import",     label: "Import",   icon: "📥" },
+  { id: "settings",   label: "Settings", icon: "⚙️" },
 ];
+
+function PaperPlaneIcon(): JSX.Element {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="white" style={{ flexShrink: 0 }}>
+      <path d="M22 2L11 13M22 2L15 22l-4-9-9-4 20-7z" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+    </svg>
+  );
+}
 
 export function App(): JSX.Element {
   const [tab, setTab] = useState<Tab>("search");
@@ -37,7 +45,6 @@ export function App(): JSX.Element {
   const storagePct = storagePctApp(storageStats?.usageBytes, storageStats?.quotaBytes);
   const showCritBanner = !bannerDismissed && storagePct !== null && storagePct >= CRIT_PCT;
 
-  // Onboarding gate — null means still loading
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -47,7 +54,7 @@ export function App(): JSX.Element {
         const r = res as { ok: boolean; result: Settings };
         setOnboardingDone(r.ok ? (r.result.onboardingComplete ?? false) : true);
       })
-      .catch(() => setOnboardingDone(true)); // fail-safe: skip onboarding on error
+      .catch(() => setOnboardingDone(true));
   }, []);
 
   const completeOnboarding = useCallback((patch: Partial<Settings>) => {
@@ -59,7 +66,7 @@ export function App(): JSX.Element {
 
   if (onboardingDone === null) {
     return (
-      <div style={{ width: 420, minHeight: 540, display: "flex", alignItems: "center", justifyContent: "center" }}>
+      <div style={{ width: "100%", height: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#fff" }}>
         <span style={{ color: "#aaa", fontSize: 13 }}>Loading…</span>
       </div>
     );
@@ -70,29 +77,48 @@ export function App(): JSX.Element {
   }
 
   return (
-    <div style={{ width: 420, minHeight: 540, fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", display: "flex", flexDirection: "column" }}>
+    <div style={{
+      width: "100%",
+      height: "100vh",
+      fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+      display: "flex",
+      flexDirection: "column",
+      background: "#fff",
+      overflow: "hidden",
+    }}>
       {/* Header */}
-      <header style={{ padding: "10px 16px 0", borderBottom: "1px solid #eee" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <span style={{ fontSize: 16, fontWeight: 700, color: "#0088cc" }}>⚡</span>
-          <h1 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#222" }}>
+      <header style={{
+        background: "linear-gradient(145deg, #2AABEE 0%, #1D93C9 100%)",
+        paddingBottom: 0,
+        flexShrink: 0,
+      }}>
+        {/* Title row */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 3% 8px" }}>
+          <PaperPlaneIcon />
+          <h1 style={{ margin: 0, fontSize: 19, fontWeight: 600, color: "#fff", letterSpacing: 0.2 }}>
             Telegram Search
           </h1>
         </div>
-        <nav style={{ display: "flex", gap: 0 }}>
+
+        {/* Tab row */}
+        <nav style={{ display: "flex", width: "100%" }}>
           {TABS.map(({ id, label }) => (
             <button
               key={id}
               onClick={() => setTab(id)}
               style={{
-                padding: "6px 10px",
+                flex: 1,
+                padding: "8px 0",
                 border: "none",
-                borderBottom: tab === id ? "2px solid #0088cc" : "2px solid transparent",
+                borderBottom: tab === id ? "2.5px solid #fff" : "2.5px solid transparent",
                 background: "none",
-                fontSize: 13,
-                color: tab === id ? "#0088cc" : "#666",
+                fontSize: 14,
+                color: tab === id ? "#fff" : "rgba(255,255,255,0.6)",
                 fontWeight: tab === id ? 600 : 400,
                 cursor: "pointer",
+                letterSpacing: 0.1,
+                transition: "color 0.15s",
+                textAlign: "center",
               }}
             >
               {label}
@@ -105,11 +131,12 @@ export function App(): JSX.Element {
       {showCritBanner && (
         <div style={{
           display: "flex", justifyContent: "space-between", alignItems: "center",
-          padding: "6px 16px", background: "#fff3f3",
-          borderBottom: "1px solid #ffcdd2", fontSize: 12, color: "#c62828",
+          padding: "6px 3%", background: "#fff3f3",
+          borderBottom: "1px solid #ffcdd2", fontSize: 13, color: "#c62828",
+          flexShrink: 0,
         }}>
           <span>
-            ⚠ Storage {storagePct}% full — free space to avoid losing new messages.{" "}
+            ⚠ Storage {storagePct}% full —{" "}
             <button
               onClick={() => setTab("settings")}
               style={{ background: "none", border: "none", color: "#c62828", textDecoration: "underline", cursor: "pointer", fontSize: 12, padding: 0 }}
@@ -119,7 +146,7 @@ export function App(): JSX.Element {
           </span>
           <button
             onClick={() => setBannerDismissed(true)}
-            style={{ background: "none", border: "none", cursor: "pointer", color: "#e57373", fontSize: 16, padding: "0 0 0 8px", lineHeight: 1 }}
+            style={{ background: "none", border: "none", cursor: "pointer", color: "#e57373", fontSize: 18, padding: "0 0 0 8px", lineHeight: 1 }}
             aria-label="Dismiss"
           >
             ×
@@ -127,28 +154,30 @@ export function App(): JSX.Element {
         </div>
       )}
 
-      {/* Main content */}
-      <main style={{ flex: 1, padding: 16, overflow: "auto" }}>
-        {tab === "search" && (
-          <>
-            <SearchBar value={query} onChange={setQuery} />
-            <SearchFilters
-              filters={filters}
-              onChange={setFilters}
-              activeCount={activeFilterCount}
-            />
-            {results.length > 0 && (
-              <div style={{ fontSize: 11, color: "#aaa", margin: "6px 0 0" }}>
-                {totalFound} results · {durationMs}ms
-              </div>
-            )}
-            <ResultList results={results} isLoading={isSearching} />
-          </>
-        )}
-        {tab === "workspaces" && <WorkspacePanel />}
-        {tab === "ai" && <SummaryPanel />}
-        {tab === "import" && <ImportPanel />}
-        {tab === "settings" && <SettingsPanel />}
+      {/* Fixed search controls — only visible on the search tab */}
+      {tab === "search" && (
+        <div style={{ flexShrink: 0, padding: "8px 3% 4px", borderBottom: "1px solid #F0F2F5", background: "#fff" }}>
+          <SearchBar value={query} onChange={setQuery} />
+          <SearchFilters
+            filters={filters}
+            onChange={setFilters}
+            activeCount={activeFilterCount}
+          />
+          {results.length > 0 && (
+            <div style={{ fontSize: 13, color: "#a0a0a0", marginTop: 5, paddingLeft: 2 }}>
+              {totalFound} results · {durationMs}ms
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Scrollable content */}
+      <main style={{ flex: 1, overflow: "auto" }}>
+        {tab === "search" && <ResultList results={results} isLoading={isSearching} />}
+        {tab === "workspaces" && <div style={{ padding: "12px 3%" }}><WorkspacePanel /></div>}
+        {tab === "ai" && <div style={{ padding: "12px 3%" }}><SummaryPanel /></div>}
+        {tab === "import" && <div style={{ padding: "12px 3%" }}><ImportPanel /></div>}
+        {tab === "settings" && <div style={{ padding: "12px 3%" }}><SettingsPanel /></div>}
       </main>
 
       {/* Footer status */}

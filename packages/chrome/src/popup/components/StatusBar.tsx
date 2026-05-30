@@ -29,15 +29,13 @@ export function StatusBar(): JSX.Element {
   const pct = stats ? storagePct(stats.usageBytes, stats.quotaBytes) : null;
   const isWarn = pct !== null && pct >= WARN_PCT && pct < CRIT_PCT;
   const isCrit = pct !== null && pct >= CRIT_PCT;
-
-  const barColor = isCrit ? "#e53935" : isWarn ? "#f57c00" : "#0088cc";
-  const showBar = pct !== null && pct > 10;
+  const barColor = isCrit ? "#E53935" : isWarn ? "#F57C00" : "#2AABEE";
+  const showBar = pct !== null && pct > 5;
 
   return (
-    <div style={{ borderTop: "1px solid #f0f0f0", background: "#fafafa" }}>
-      {/* Storage fill bar — only shown when usage data is available */}
+    <div style={{ borderTop: "1px solid #F0F2F5", background: "#FAFBFC", flexShrink: 0 }}>
       {showBar && (
-        <div style={{ height: 2, background: "#e0e0e0", position: "relative" }}>
+        <div style={{ height: 2, background: "#E8ECF0", position: "relative" }}>
           <div
             style={{
               position: "absolute", left: 0, top: 0, height: "100%",
@@ -48,12 +46,10 @@ export function StatusBar(): JSX.Element {
         </div>
       )}
 
-      <div
-        style={{
-          display: "flex", alignItems: "center", justifyContent: "space-between",
-          padding: "4px 16px", fontSize: 11, color: "#888",
-        }}
-      >
+      <div style={{
+        display: "flex", alignItems: "center", justifyContent: "space-between",
+        padding: "6px 3%", fontSize: 12, color: "#9AA1A9",
+      }}>
         <span>
           {stats
             ? `${stats.totalMessages.toLocaleString()} msgs · ${stats.totalChats} chats`
@@ -61,12 +57,11 @@ export function StatusBar(): JSX.Element {
         </span>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {/* Storage pressure indicator */}
           {pct !== null && (
             <span
               style={{
                 fontWeight: isWarn || isCrit ? 600 : 400,
-                color: isCrit ? "#e53935" : isWarn ? "#f57c00" : "#aaa",
+                color: isCrit ? "#E53935" : isWarn ? "#F57C00" : "#C5C9CE",
               }}
               title={
                 stats?.usageBytes && stats?.quotaBytes
@@ -74,24 +69,30 @@ export function StatusBar(): JSX.Element {
                   : `Storage ${pct}% used`
               }
             >
-              {isCrit ? "⚠ " : isWarn ? "◐ " : ""}{pct}% storage
+              {isCrit ? "⚠ " : ""}{pct}% storage
             </span>
           )}
-          <span style={{ color: "#aaa" }}>{modeLabel}</span>
+          <span style={{
+            color: "#2AABEE",
+            fontWeight: 500,
+            background: "#E8F4FB",
+            borderRadius: 5,
+            padding: "1px 6px",
+            fontSize: 11,
+          }}>
+            {modeLabel}
+          </span>
         </div>
       </div>
 
-      {/* Inline warning row when approaching limit */}
       {(isWarn || isCrit) && (
-        <div
-          style={{
-            padding: "3px 16px 4px",
-            fontSize: 11,
-            background: isCrit ? "#fff3f3" : "#fff8ec",
-            color: isCrit ? "#c62828" : "#e65100",
-            borderTop: `1px solid ${isCrit ? "#ffcdd2" : "#ffe0b2"}`,
-          }}
-        >
+        <div style={{
+          padding: "4px 3% 6px",
+          fontSize: 12,
+          background: isCrit ? "#FFF3F3" : "#FFFBEC",
+          color: isCrit ? "#C62828" : "#E65100",
+          borderTop: `1px solid ${isCrit ? "#FFCDD2" : "#FFE0B2"}`,
+        }}>
           {isCrit
             ? `⚠ Storage ${pct}% full — delete old chats or clear data to continue indexing.`
             : `Storage ${pct}% used — consider removing unused chat indexes.`}

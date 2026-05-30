@@ -6,6 +6,8 @@ const log = createLogger("embed-transformers");
 const OFFSCREEN_PATH = "src/offscreen/offscreen.html";
 const PORT_NAME = "tgs-embedding-offscreen";
 const REQUEST_TIMEOUT_MS = 120_000;
+const MAX_REQUEST_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 500;
 
 let _ready = false;
 let _loading = false;
@@ -48,7 +50,7 @@ let _busy = false;
 function updateState(response: OffscreenResponse): void {
   _ready = response.ready;
   _loading = response.loading;
-  if (response.error) _error = response.error;
+  _error = response.error ?? null;
 }
 
 function rejectPending(error: Error): void {
@@ -57,6 +59,19 @@ function rejectPending(error: Error): void {
     pending.reject(error);
   }
   _pending.clear();
+}
+
+function asError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+function isTransientOffscreenError(err: unknown): boolean {
+  return /disconnected|receiving end does not exist|message port closed|extension context invalidated/i
+    .test(asError(err).message);
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function ensureOffscreenDocument(): Promise<void> {
@@ -107,9 +122,11 @@ function ensurePort(): chrome.runtime.Port {
   });
   _port.onDisconnect.addListener(() => {
     const message = chrome.runtime.lastError?.message ?? "Embedding offscreen document disconnected";
+    log.warn("Embedding offscreen port disconnected:", message);
     _port = null;
     _ready = false;
     _loading = false;
+    _error = message;
     rejectPending(new Error(message));
   });
 
@@ -131,9 +148,40 @@ function sendRequest(message: Omit<OffscreenRequest, "id">): Promise<OffscreenRe
     } catch (err) {
       clearTimeout(timeout);
       _pending.delete(id);
-      reject(err instanceof Error ? err : new Error(String(err)));
+      reject(asError(err));
     }
   });
+}
+
+async function sendRequestWithRetry(
+  message: Omit<OffscreenRequest, "id">,
+): Promise<OffscreenResponse> {
+  let lastError: Error | null = null;
+
+  for (let attempt = 1; attempt <= MAX_REQUEST_ATTEMPTS; attempt++) {
+    try {
+      await ensureOffscreenDocument();
+      return await sendRequest(message);
+    } catch (err) {
+      const error = asError(err);
+      lastError = error;
+
+      if (!isTransientOffscreenError(error) || attempt === MAX_REQUEST_ATTEMPTS) {
+        throw error;
+      }
+
+      log.warn(
+        `Embedding offscreen request lost connection; retrying (${attempt}/${MAX_REQUEST_ATTEMPTS})`,
+        error.message,
+      );
+      _port = null;
+      _ready = false;
+      _loading = true;
+      await delay(RETRY_DELAY_MS);
+    }
+  }
+
+  throw lastError ?? new Error("Embedding offscreen request failed");
 }
 
 function drainQueue(): void {
@@ -143,11 +191,10 @@ function drainQueue(): void {
   const item = _queue.shift()!;
   void (async () => {
     try {
-      await ensureOffscreenDocument();
-      const response = await sendRequest(item.message);
+      const response = await sendRequestWithRetry(item.message);
       item.resolve(response);
     } catch (err) {
-      item.reject(err instanceof Error ? err : new Error(String(err)));
+      item.reject(asError(err));
     } finally {
       _busy = false;
       drainQueue();

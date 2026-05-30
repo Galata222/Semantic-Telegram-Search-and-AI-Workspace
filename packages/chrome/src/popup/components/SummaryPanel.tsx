@@ -6,7 +6,7 @@ export function SummaryPanel(): JSX.Element {
   const { saved, generateState, preview, error, generateChat, generateWorkspace, save, discard, remove } =
     useSummary();
 
-  const [chatIds, setChatIds] = useState<string[]>([]);
+  const [chats, setChats] = useState<{ id: string; name: string }[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [sourceType, setSourceType] = useState<"chat" | "workspace">("chat");
   const [selectedChat, setSelectedChat] = useState("");
@@ -15,12 +15,12 @@ export function SummaryPanel(): JSX.Element {
 
   useEffect(() => {
     chrome.runtime
-      .sendMessage({ type: "GET_CHAT_IDS" })
+      .sendMessage({ type: "GET_CHATS" })
       .then((res: unknown) => {
-        const r = res as { ok: boolean; result: string[] };
+        const r = res as { ok: boolean; result: { id: string; name: string }[] };
         if (r.ok && r.result.length > 0) {
-          setChatIds(r.result);
-          setSelectedChat(r.result[0] ?? "");
+          setChats(r.result);
+          setSelectedChat(r.result[0]?.id ?? "");
         }
       })
       .catch(() => {});
@@ -50,7 +50,7 @@ export function SummaryPanel(): JSX.Element {
     }
   };
 
-  const nothingIndexed = chatIds.length === 0 && workspaces.length === 0;
+  const nothingIndexed = chats.length === 0 && workspaces.length === 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
@@ -85,7 +85,7 @@ export function SummaryPanel(): JSX.Element {
 
             {/* Source selector */}
             {sourceType === "chat" ? (
-              chatIds.length === 0 ? (
+              chats.length === 0 ? (
                 <p style={mutedStyle}>No indexed chats found.</p>
               ) : (
                 <select
@@ -93,8 +93,8 @@ export function SummaryPanel(): JSX.Element {
                   onChange={(e) => setSelectedChat(e.target.value)}
                   style={selectStyle}
                 >
-                  {chatIds.map((id) => (
-                    <option key={id} value={id}>{id}</option>
+                  {chats.map((chat) => (
+                    <option key={chat.id} value={chat.id}>{chat.name}</option>
                   ))}
                 </select>
               )

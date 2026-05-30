@@ -28,6 +28,7 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
   private processing = false;
   private provider: EmbeddingProvider | null = null;
   private onReady: OnEmbeddingReady | null = null;
+  private retryDelayMs = 0;
 
   /** Wire in a provider at runtime to activate Phase 2 embedding. */
   setProvider(provider: EmbeddingProvider, onReady: OnEmbeddingReady): void {
@@ -57,13 +58,17 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
       await Promise.all(
         batch.map((job, i) => this.onReady!(job.messageId, vectors[i] ?? []))
       );
+      this.retryDelayMs = 0;
     } catch (err) {
       log.error("Embedding batch failed:", err);
       // Re-queue as background priority on failure
       batch.forEach((j) => this.queues.background.push({ ...j, priority: "background" }));
+      this.retryDelayMs = this.retryDelayMs === 0
+        ? 1_000
+        : Math.min(this.retryDelayMs * 2, 30_000);
     } finally {
       this.processing = false;
-      if (this.pendingCount() > 0) void this.scheduleFlush();
+      if (this.pendingCount() > 0) void this.scheduleFlush(this.retryDelayMs);
     }
   }
 
@@ -100,12 +105,12 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
     return batch;
   }
 
-  private scheduleFlush(): Promise<void> {
+  private scheduleFlush(delayMs = 0): Promise<void> {
     return new Promise((resolve) => {
-      if (typeof requestIdleCallback !== "undefined") {
+      if (delayMs === 0 && typeof requestIdleCallback !== "undefined") {
         requestIdleCallback(() => void this.flush().then(resolve));
       } else {
-        setTimeout(() => void this.flush().then(resolve), 50);
+        setTimeout(() => void this.flush().then(resolve), delayMs || 50);
       }
     });
   }

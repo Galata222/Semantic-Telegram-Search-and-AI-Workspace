@@ -22,6 +22,91 @@ const CHAT_ROOT_CANDIDATES = [
   "body",
 ];
 
+const ACTIVE_CHAT_TITLE_CANDIDATES = [
+  ".chat-info .peer-title",
+  ".ChatInfo .peer-title",
+  ".top .peer-title",
+  "#column-center .info .peer-title",
+  ".sidebar-header .peer-title",
+  ".MiddleHeader .peer-title",
+  ".MiddleHeader .title",
+].join(", ");
+
+const CHAT_LIST_ROOT_CANDIDATES = [
+  "#column-left",
+  ".LeftColumn",
+  ".left-column",
+  ".sidebar-left",
+  ".Sidebar",
+  ".chat-list",
+  ".ChatList",
+].join(", ");
+
+const CHAT_ROW_CANDIDATES = [
+  ".chatlist-chat",
+  ".ListItem-button",
+  ".chat-item-clickable",
+  "[data-peer-id]",
+  "a[href*='#']",
+].join(", ");
+
+const CHAT_ROW_TITLE_CANDIDATES = [
+  ".peer-title",
+  ".title",
+  ".fullName",
+  ".user-title",
+  ".dialog-title",
+  ".info .name",
+  "h3",
+].join(", ");
+
+const SEARCH_INPUT_CANDIDATES = [
+  "#column-left input[type='search']",
+  "#column-left input[type='text']",
+  "#column-left [contenteditable='true']",
+  ".LeftColumn input[type='search']",
+  ".LeftColumn input[type='text']",
+  ".LeftColumn [contenteditable='true']",
+  "input[type='search']",
+  "input[type='text']",
+  "[contenteditable='true']",
+].join(", ");
+
+const HASH_NAVIGATION_SETTLE_MS = 1200;
+const CLICK_NAVIGATION_SETTLE_MS = 650;
+const SIDEBAR_SEARCH_SETTLE_MS = 900;
+
+// Pending-nav: handed off through chrome.storage.local across a force-reload
+// because TG Web restores its previous chat from its own storage on bootstrap
+// and silently ignores our URL hash.
+const PENDING_NAV_KEY = "tgs:pending-nav";
+const PENDING_NAV_TTL_MS = 30_000;
+const POST_RELOAD_INITIAL_WAIT_MS = 1500;
+const POST_RELOAD_RETRY_INTERVAL_MS = 800;
+const POST_RELOAD_MAX_ATTEMPTS = 10;
+
+interface NavigationPayload {
+  readonly hash?: string;
+  readonly hashCandidates?: string[];
+  readonly chatName?: string;
+  readonly timestamp?: number;
+}
+
+interface NavigationResult {
+  readonly ok: boolean;
+  readonly method?: string;
+  readonly hash?: string;
+  readonly error?: string;
+}
+
+interface PendingNav {
+  readonly chatId: string;
+  readonly chatName?: string;
+  readonly hash?: string;
+  readonly hashCandidates?: string[];
+  readonly createdAt: number;
+}
+
 let observer: MutationObserver | null = null;
 let activeRoot: Element | null = null;
 let currentChatId: string | null = null;
@@ -183,34 +268,264 @@ function handleHashChange(): void {
 window.addEventListener("hashchange", handleHashChange);
 
 // Handle navigation commands from the background (e.g. "Open in Telegram" from search results)
-chrome.runtime.onMessage.addListener((message: { type: string; payload?: unknown }) => {
+chrome.runtime.onMessage.addListener((
+  message: { type: string; payload?: unknown },
+  _sender: chrome.runtime.MessageSender,
+  sendResponse: (response: NavigationResult) => void,
+) => {
   if (message.type !== "NAVIGATE_TO_CHAT") return false;
-  const { hash, chatName } = message.payload as { hash: string; chatName?: string };
-  if (!hash) return false;
 
-  // Set the hash within the page's JS context so the router picks up the hashchange event.
-  // Works for K client (all IDs) and A client (username-based IDs like #@channelname).
-  window.location.hash = hash;
+  void navigateToChat(message.payload as NavigationPayload)
+    .then(sendResponse)
+    .catch((err: unknown) => {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
 
-  // Telegram Web A (/a/) is a React SPA that ignores hash changes for numeric peer IDs.
-  // Fall back to finding the chat by name in the left panel and clicking it directly.
-  const isAClient = window.location.pathname.startsWith('/a');
-  if (isAClient && chatName) {
-    setTimeout(() => {
-      // telegram-tt renders chat rows as .ListItem-button elements in the left panel.
-      // Each row contains the chat title in a .title or .peer-title descendant.
-      const rows = document.querySelectorAll<HTMLElement>('.ListItem-button');
-      for (const row of rows) {
-        const titleEl = row.querySelector<HTMLElement>('.title, .fullName, .peer-title, h3');
-        if (titleEl && titleEl.textContent?.trim().toLowerCase() === chatName.toLowerCase()) {
-          row.click();
-          return;
-        }
-      }
-    }, 80);
-  }
-
-  return false;
+  return true;
 });
 
 tryStart();
+void consumePendingNav();
+
+/**
+ * After a force-reload the URL hash is set, but TG Web frequently restores its
+ * previous chat from localStorage and ignores the hash. We stash the intent in
+ * chrome.storage.local before the reload and pick it up here once the UI has
+ * had time to settle, then click the chat row to actually switch chats.
+ */
+async function consumePendingNav(): Promise<void> {
+  const stored = await chrome.storage.local.get(PENDING_NAV_KEY);
+  const nav = stored[PENDING_NAV_KEY] as PendingNav | undefined;
+  if (!nav) return;
+
+  await chrome.storage.local.remove(PENDING_NAV_KEY);
+
+  if (Date.now() - nav.createdAt > PENDING_NAV_TTL_MS) {
+    log.debug("Pending nav expired, dropping", nav);
+    return;
+  }
+
+  log.info("Resuming pending navigation after reload:", nav);
+
+  if (!nav.chatName) {
+    // No chat name → we can only hope the URL hash worked. Nothing else to do.
+    return;
+  }
+
+  await delay(POST_RELOAD_INITIAL_WAIT_MS);
+
+  for (let attempt = 0; attempt < POST_RELOAD_MAX_ATTEMPTS; attempt++) {
+    if (currentChatMatches(nav.chatName)) {
+      log.info("Pending nav: chat already active");
+      return;
+    }
+
+    if (clickVisibleChatByName(nav.chatName)) {
+      await delay(CLICK_NAVIGATION_SETTLE_MS);
+      if (currentChatMatches(nav.chatName)) {
+        log.info("Pending nav: switched via visible chat row");
+        return;
+      }
+    }
+
+    if (attempt === Math.floor(POST_RELOAD_MAX_ATTEMPTS / 2)) {
+      // Halfway through without success: try the sidebar search once.
+      if (await searchAndClickChatByName(nav.chatName)) {
+        await delay(CLICK_NAVIGATION_SETTLE_MS);
+        if (currentChatMatches(nav.chatName)) {
+          log.info("Pending nav: switched via sidebar search");
+          return;
+        }
+      }
+    }
+
+    await delay(POST_RELOAD_RETRY_INTERVAL_MS);
+  }
+
+  log.warn(`Pending nav: gave up after ${POST_RELOAD_MAX_ATTEMPTS} attempts`, nav);
+}
+
+async function navigateToChat(payload: NavigationPayload): Promise<NavigationResult> {
+  const hashes = uniqueStrings([
+    ...(payload.hashCandidates ?? []),
+    ...(payload.hash ? [payload.hash] : []),
+  ]);
+  const primaryHash = hashes[0];
+
+  // Short-circuit: already on the target chat.
+  if (payload.chatName && currentChatMatches(payload.chatName)) {
+    return { ok: true, method: "already-here" };
+  }
+  if (primaryHash !== undefined && currentHashMatches(primaryHash) && !payload.chatName) {
+    return { ok: true, method: "already-here", hash: primaryHash };
+  }
+
+  // Click-based strategies first — both Telegram Web K and Web A ignore programmatic
+  // hashchange events after bootstrap, so simulating a user click on a chat row is
+  // the only reliable in-page navigation.
+  if (payload.chatName) {
+    if (clickVisibleChatByName(payload.chatName)) {
+      await delay(CLICK_NAVIGATION_SETTLE_MS);
+      if (currentChatMatches(payload.chatName)) {
+        return { ok: true, method: "visible-chat-row" };
+      }
+    }
+
+    if (await searchAndClickChatByName(payload.chatName)) {
+      await delay(CLICK_NAVIGATION_SETTLE_MS);
+      if (currentChatMatches(payload.chatName)) {
+        return { ok: true, method: "sidebar-search" };
+      }
+    }
+  }
+
+  // Last in-page attempt: programmatic hash. Usually a no-op against TG's router,
+  // but harmless to try and occasionally works on Web K.
+  for (const hash of hashes) {
+    window.location.hash = hash;
+    await delay(HASH_NAVIGATION_SETTLE_MS);
+
+    if (payload.chatName ? currentChatMatches(payload.chatName) : currentHashMatches(hash)) {
+      return { ok: true, method: "hash", hash };
+    }
+  }
+
+  return {
+    ok: false,
+    method: "all-failed",
+    ...(primaryHash !== undefined && { hash: primaryHash }),
+    error: "Telegram did not switch to the requested chat",
+  };
+}
+
+function currentHashMatches(hash: string): boolean {
+  return normalizeHash(window.location.hash) === normalizeHash(hash);
+}
+
+function currentChatMatches(chatName: string): boolean {
+  const target = normalizeText(chatName);
+  if (!target) return false;
+
+  for (const el of document.querySelectorAll<HTMLElement>(ACTIVE_CHAT_TITLE_CANDIDATES)) {
+    const current = normalizeText(el.textContent ?? "");
+    if (isSameChatLabel(current, target)) return true;
+  }
+
+  return false;
+}
+
+function clickVisibleChatByName(chatName: string): boolean {
+  const target = normalizeText(chatName);
+  if (!target) return false;
+
+  for (const root of getChatListRoots()) {
+    for (const row of root.querySelectorAll<HTMLElement>(CHAT_ROW_CANDIDATES)) {
+      const title = getChatRowTitle(row);
+      if (title && isSameChatLabel(normalizeText(title), target)) {
+        row.click();
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+async function searchAndClickChatByName(chatName: string): Promise<boolean> {
+  const input = findSidebarSearchInput();
+  if (!input) return false;
+
+  setSearchInputValue(input, chatName);
+  await delay(SIDEBAR_SEARCH_SETTLE_MS);
+  return clickVisibleChatByName(chatName);
+}
+
+function getChatListRoots(): Element[] {
+  const roots = getExplicitChatListRoots();
+  return roots.length > 0 ? roots : [document.body];
+}
+
+function getExplicitChatListRoots(): Element[] {
+  return Array.from(document.querySelectorAll(CHAT_LIST_ROOT_CANDIDATES));
+}
+
+function getChatRowTitle(row: Element): string | null {
+  const titleEl = row.querySelector<HTMLElement>(CHAT_ROW_TITLE_CANDIDATES);
+  const text = titleEl?.textContent?.trim();
+  if (text) return text;
+
+  const aria = row.getAttribute("aria-label")?.trim();
+  if (aria) return aria;
+
+  return null;
+}
+
+function findSidebarSearchInput(): HTMLElement | null {
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>(SEARCH_INPUT_CANDIDATES));
+  return candidates.find(isUsableSearchInput) ?? null;
+}
+
+function isUsableSearchInput(el: HTMLElement): boolean {
+  if (el instanceof HTMLInputElement) {
+    const hint = `${el.placeholder} ${el.ariaLabel ?? ""}`.toLowerCase();
+    return hint.includes("search") || el.type === "search";
+  }
+
+  const hint = `${el.getAttribute("placeholder") ?? ""} ${el.getAttribute("aria-label") ?? ""}`.toLowerCase();
+  return el.isContentEditable && (hint.includes("search") || isInsideChatList(el));
+}
+
+function isInsideChatList(el: Element): boolean {
+  return getExplicitChatListRoots().some((root) => root.contains(el));
+}
+
+function setSearchInputValue(el: HTMLElement, value: string): void {
+  el.focus();
+
+  if (el instanceof HTMLInputElement) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (setter) setter.call(el, value);
+    else el.value = value;
+  } else {
+    el.textContent = value;
+  }
+
+  el.dispatchEvent(new InputEvent("input", {
+    bubbles: true,
+    cancelable: true,
+    inputType: "insertText",
+    data: value,
+  }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function normalizeHash(hash: string): string {
+  return hash.trim().replace(/^#\/?/, "");
+}
+
+function normalizeText(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function isSameChatLabel(value: string, target: string): boolean {
+  return value === target || value.includes(target) || target.includes(value);
+}
+
+function uniqueStrings(values: string[]): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const value of values) {
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
+  }
+  return unique;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

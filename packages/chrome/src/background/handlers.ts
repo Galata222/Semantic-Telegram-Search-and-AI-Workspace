@@ -1,4 +1,4 @@
-import { registerHandler } from "./message-router.js";
+import { registerHandler, sendToContent } from "./message-router.js";
 import { getContainer } from "../services/container.js";
 import { getSettings, updateSettings } from "../storage/settings-store.js";
 import { createLogger, AI_LEVELS } from "@telegram-search/shared";
@@ -225,26 +225,50 @@ export function initHandlers(): void {
   // ── Navigation ─────────────────────────────────────────────────────────────
 
   registerHandler("OPEN_IN_TELEGRAM", async (payload, sender) => {
-    const { chatId, chatName } = payload as { chatId: string; timestamp: number; chatName?: string };
+    const { chatId, chatName, timestamp } = payload as {
+      chatId: string;
+      timestamp: number;
+      chatName?: string;
+    };
     const existing = await findTelegramTab(sender);
-    const baseUrl = existing?.url
-      ? detectClientBase(existing.url)
-      : DEFAULT_TELEGRAM_BASE_URL;
-    const hash = buildTelegramChatHash(chatId);
-    const url = buildTelegramChatUrl(baseUrl, chatId);
+    const hashCandidates = buildTelegramChatHashCandidates(chatId);
+    const hash = hashCandidates[0]!;
+    const baseUrl = chooseTelegramBaseUrl(existing?.url, hash);
+    const url = buildTelegramChatUrl(baseUrl, hash);
+    const navigationPayload = {
+      hash,
+      hashCandidates,
+      ...(chatName !== undefined && { chatName }),
+      timestamp,
+    };
 
-    log.info("Opening Telegram result:", { chatId, hash, url });
+    log.info("Opening Telegram result:", { chatId, hashCandidates, url });
 
     if (existing?.id !== undefined) {
       await chrome.tabs.update(existing.id, { active: true });
       if (existing.windowId !== undefined) {
         await chrome.windows.update(existing.windowId, { focused: true });
       }
+
+      let inPageSucceeded = false;
       try {
-        await sendToContent(existing.id, { type: "NAVIGATE_TO_CHAT", payload: { hash, chatName } } as never);
+        const result = await sendToContent(existing.id, {
+          type: "NAVIGATE_TO_CHAT",
+          payload: navigationPayload,
+        } as never);
+        inPageSucceeded = !isFailedNavigation(result);
       } catch {
-        // Content script not ready — fall back to direct URL update
-        await chrome.tabs.update(existing.id, { url });
+        // Content script not ready — drop through to forced reload
+      }
+
+      if (!inPageSucceeded) {
+        // TG Web's router only parses the URL hash on bootstrap, AND it frequently
+        // restores the previous chat from localStorage over the hash. So before
+        // reloading we hand the navigation intent to the content script through
+        // chrome.storage.local, which it picks up after bootstrap and clicks the
+        // matching chat row.
+        await setPendingNav({ chatId, chatName, hash, hashCandidates });
+        await forceReloadToUrl(existing.id, existing.url, url);
       }
       return { tabId: existing.id, url };
     }
@@ -333,6 +357,11 @@ function detectClientBase(tabUrl: string): string {
   }
 }
 
+function chooseTelegramBaseUrl(tabUrl: string | undefined, hash: string): string {
+  if (isNumericTelegramHash(hash)) return DEFAULT_TELEGRAM_BASE_URL;
+  return tabUrl ? detectClientBase(tabUrl) : DEFAULT_TELEGRAM_BASE_URL;
+}
+
 /** Queue all messages that lack an embedding vector for background processing. */
 async function backfillEmbeddings(): Promise<void> {
   const c = getContainer();
@@ -345,14 +374,13 @@ async function backfillEmbeddings(): Promise<void> {
   }
 }
 
-function buildTelegramChatUrl(base: string, chatId: string): string {
-  const hash = buildTelegramChatHash(chatId);
+function buildTelegramChatUrl(base: string, hash: string): string {
   const url = new URL(base);
   url.hash = hash;
   return url.toString();
 }
 
-function buildTelegramChatHash(chatId: string): string {
+function buildTelegramChatHashCandidates(chatId: string): string[] {
   const raw = chatId.trim();
   if (!raw) throw new Error("Cannot open Telegram: missing chat id");
 
@@ -364,7 +392,88 @@ function buildTelegramChatHash(chatId: string): string {
   normalized = normalized.replace(/^#\/?/, "");
   if (!normalized) throw new Error("Cannot open Telegram: invalid chat id");
 
-  if (normalized.startsWith("@")) return normalized;
-  if (/^-?\d+$/.test(normalized)) return normalized;
-  return `@${normalized}`;
+  const candidates: string[] = [];
+  const add = (candidate: string): void => {
+    const value = normalizeTelegramHash(candidate);
+    if (value && !candidates.includes(value)) candidates.push(value);
+  };
+
+  add(normalized);
+
+  // Numeric ids are already route-like in Telegram Web. Trying transformed
+  // variants can navigate away from a chat that has just started opening.
+  if (!/^-?\d+$/.test(normalized) && !normalized.startsWith("@")) {
+    add(`@${normalized}`);
+  }
+
+  return candidates;
+}
+
+function normalizeTelegramHash(value: string): string {
+  const trimmed = value.trim().replace(/^#\/?/, "");
+  if (!trimmed) return "";
+  if (trimmed.startsWith("@")) return trimmed;
+  if (/^-?\d+$/.test(trimmed)) return trimmed;
+  return `@${trimmed}`;
+}
+
+function isNumericTelegramHash(hash: string): boolean {
+  return /^-?\d+$/.test(hash.trim().replace(/^#\/?/, ""));
+}
+
+function isFailedNavigation(result: unknown): boolean {
+  return (
+    typeof result === "object" &&
+    result !== null &&
+    "ok" in result &&
+    (result as { ok?: unknown }).ok === false
+  );
+}
+
+/**
+ * Navigate `tabId` to `targetUrl` and ensure Telegram bootstraps fresh.
+ *
+ * `chrome.tabs.update({url})` only swaps the hash for same-origin/same-path URLs
+ * — no reload, and TG's router doesn't react. We detect that case and follow up
+ * with an explicit reload so the hash is re-parsed on bootstrap.
+ */
+async function forceReloadToUrl(
+  tabId: number,
+  currentUrl: string | undefined,
+  targetUrl: string,
+): Promise<void> {
+  await chrome.tabs.update(tabId, { url: targetUrl });
+  if (isHashOnlyChange(currentUrl, targetUrl)) {
+    await chrome.tabs.reload(tabId);
+  }
+}
+
+function isHashOnlyChange(currentUrl: string | undefined, nextUrl: string): boolean {
+  if (!currentUrl) return false;
+  try {
+    const current = new URL(currentUrl);
+    const next = new URL(nextUrl);
+    return current.origin === next.origin && current.pathname === next.pathname;
+  } catch {
+    return false;
+  }
+}
+
+const PENDING_NAV_KEY = "tgs:pending-nav";
+
+async function setPendingNav(nav: {
+  chatId: string;
+  chatName: string | undefined;
+  hash: string;
+  hashCandidates: string[];
+}): Promise<void> {
+  await chrome.storage.local.set({
+    [PENDING_NAV_KEY]: {
+      chatId: nav.chatId,
+      ...(nav.chatName !== undefined && { chatName: nav.chatName }),
+      hash: nav.hash,
+      hashCandidates: nav.hashCandidates,
+      createdAt: Date.now(),
+    },
+  });
 }

@@ -40,7 +40,7 @@ export class HotStore implements IStorageService {
       collection = db.messages
         .where("timestamp")
         .between(from, to, true, true)
-        .reverse() as typeof collection;
+        .reverse();
     }
 
     const offset = query?.offset ?? 0;
@@ -102,8 +102,8 @@ export class HotStore implements IStorageService {
     return db.files.where("messageId").equals(messageId).toArray();
   }
 
-  async archiveOldMessages(_olderThanMs: number): Promise<number> {
-    return 0;
+  archiveOldMessages(_olderThanMs: number): Promise<number> {
+    return Promise.resolve(0);
   }
 
   async getUsage(): Promise<StorageUsage> {

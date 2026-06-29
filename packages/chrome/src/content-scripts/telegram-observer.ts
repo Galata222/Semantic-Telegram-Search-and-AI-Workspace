@@ -486,8 +486,8 @@ function setSearchInputValue(el: HTMLElement, value: string): void {
   el.focus();
 
   if (el instanceof HTMLInputElement) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (setter) setter.call(el, value);
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    if (descriptor?.set) descriptor.set.call(el, value);
     else el.value = value;
   } else {
     el.textContent = value;

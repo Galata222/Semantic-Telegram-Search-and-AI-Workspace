@@ -37,9 +37,6 @@ export function SummaryPanel(): JSX.Element {
       .catch(() => {});
   }, []);
 
-  const canGenerate =
-    generateState === "idle" || generateState === "error" || generateState === "preview";
-
   const handleGenerate = () => {
     if (sourceType === "chat") {
       if (!selectedChat) return;

@@ -146,10 +146,7 @@ export function initHandlers(): void {
     const { jsonData } = payload as { jsonData: string };
     log.info("Starting Telegram Desktop export import");
 
-    let lastProgress = { total: 0, processed: 0, added: 0, skipped: 0, errors: 0 };
-
     const result = await c.importer.importExportFile(jsonData, (progress) => {
-      lastProgress = progress;
       // Broadcast progress to any open side panels
       void chrome.runtime
         .sendMessage({ type: "IMPORT_PROGRESS", payload: progress })

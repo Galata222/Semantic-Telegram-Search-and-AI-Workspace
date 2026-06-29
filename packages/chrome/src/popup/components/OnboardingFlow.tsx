@@ -1,6 +1,5 @@
 import { useState } from "react";
 import type { Settings } from "../../storage/settings-store.js";
-import { AI_LEVELS } from "@telegram-search/shared";
 
 interface Props {
   onComplete: (patch: Partial<Settings>) => void;

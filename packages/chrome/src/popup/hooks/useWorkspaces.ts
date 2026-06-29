@@ -22,8 +22,10 @@ export function useWorkspaces(): {
   useEffect(() => { refresh(); }, [refresh]);
 
   const createWorkspace = useCallback(async (input: CreateWorkspaceInput) => {
-    const res = await chrome.runtime.sendMessage({ type: "CREATE_WORKSPACE", payload: input }) as
-      { ok: boolean; result: Workspace };
+    const res: { ok: boolean; result: Workspace } = await chrome.runtime.sendMessage({
+      type: "CREATE_WORKSPACE",
+      payload: input,
+    });
     if (res.ok) setWorkspaces((prev) => [...prev, res.result]);
   }, []);
 

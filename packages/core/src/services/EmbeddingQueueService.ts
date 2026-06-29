@@ -38,11 +38,12 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
     void this.scheduleFlush();
   }
 
-  async enqueue(job: EmbeddingJob): Promise<void> {
+  enqueue(job: EmbeddingJob): Promise<void> {
     this.queues[job.priority].push(job);
     if (!this.paused && !this.processing && this.provider) {
       void this.scheduleFlush();
     }
+    return Promise.resolve();
   }
 
   async flush(batchSize = EMBEDDING_BATCH_SIZE): Promise<void> {
@@ -72,8 +73,8 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
     }
   }
 
-  async getPendingCount(): Promise<number> {
-    return this.pendingCount();
+  getPendingCount(): Promise<number> {
+    return Promise.resolve(this.pendingCount());
   }
 
   pause(): void {

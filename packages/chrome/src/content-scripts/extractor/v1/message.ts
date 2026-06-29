@@ -190,7 +190,7 @@ function extractLinks(bubble: Element): string[] {
     .filter((h) => h.startsWith("http"));
 }
 
-function extractAttachments(bubble: Element) {
+function extractAttachments(bubble: Element): { name: string; mimeType: string; sizeBytes?: number }[] {
   const results: { name: string; mimeType: string; sizeBytes?: number }[] = [];
 
   const docName = bubble.querySelector(DOC_NAME);
@@ -201,8 +201,8 @@ function extractAttachments(bubble: Element) {
     results.push({ name, mimeType });
   }
 
-  const photos = bubble.querySelectorAll(PHOTO_THUMB);
-  for (const _ of photos) {
+  const photoCount = bubble.querySelectorAll(PHOTO_THUMB).length;
+  for (let i = 0; i < photoCount; i++) {
     results.push({ name: "photo", mimeType: "image/jpeg" });
   }
 

@@ -24,7 +24,7 @@ const chromeMessaging: PlatformMessaging = {
     return chrome.runtime.sendMessage(message);
   },
 
-  onMessage(handler: (msg: PlatformMessage) => Promise<unknown> | unknown): () => void {
+  onMessage(handler: (msg: PlatformMessage) => Promise<unknown> | void): () => void {
     const listener = (
       message: PlatformMessage,
       _sender: chrome.runtime.MessageSender,

@@ -28,5 +28,5 @@ export interface PlatformMessage {
 
 export interface PlatformMessaging {
   send(message: PlatformMessage): Promise<unknown>;
-  onMessage(handler: (msg: PlatformMessage) => Promise<unknown> | unknown): () => void;
+  onMessage(handler: (msg: PlatformMessage) => Promise<unknown> | void): () => void;
 }

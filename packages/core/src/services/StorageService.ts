@@ -83,16 +83,16 @@ export class StorageService implements IStorageService {
     return this.adapter.storage.get<IndexedFile>(KEY.file(id));
   }
 
-  async getFilesByMessageId(_messageId: string): Promise<IndexedFile[]> {
-    return [];
+  getFilesByMessageId(_messageId: string): Promise<IndexedFile[]> {
+    return Promise.resolve([]);
   }
 
-  async archiveOldMessages(_olderThanMs: number): Promise<number> {
-    return 0;
+  archiveOldMessages(_olderThanMs: number): Promise<number> {
+    return Promise.resolve(0);
   }
 
-  async getUsage(): Promise<StorageUsage> {
-    return { hotBytes: 0, coldBytes: 0, messageCount: 0, fileCount: 0 };
+  getUsage(): Promise<StorageUsage> {
+    return Promise.resolve({ hotBytes: 0, coldBytes: 0, messageCount: 0, fileCount: 0 });
   }
 
   async clearAll(): Promise<void> {

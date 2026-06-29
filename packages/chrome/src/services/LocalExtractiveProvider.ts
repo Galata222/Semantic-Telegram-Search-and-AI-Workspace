@@ -12,12 +12,12 @@ const ACTION_RE =
 export class LocalExtractiveProvider implements SummaryProvider {
   readonly source: SummarySource = "local";
 
-  async summarize(
+  summarize(
     messages: string[],
     hint?: string,
   ): Promise<{ text: string; actionItems: string[] }> {
     if (messages.length === 0) {
-      return { text: "No messages to summarize.", actionItems: [] };
+      return Promise.resolve({ text: "No messages to summarize.", actionItems: [] });
     }
 
     // Parse "[Sender]: body" format produced by SummaryService
@@ -76,6 +76,6 @@ export class LocalExtractiveProvider implements SummaryProvider {
       lines.push(`Key highlights: ${keySentences.join(" · ")}`);
     }
 
-    return { text: lines.join(" "), actionItems };
+    return Promise.resolve({ text: lines.join(" "), actionItems });
   }
 }

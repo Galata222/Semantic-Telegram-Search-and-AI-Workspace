@@ -310,22 +310,34 @@ async function consumePendingNav(): Promise<void> {
 
   log.info("Resuming pending navigation after reload:", nav);
 
-  if (!nav.chatName) {
-    // No chat name → we can only hope the URL hash worked. Nothing else to do.
+  await delay(POST_RELOAD_INITIAL_WAIT_MS);
+
+  // Hash-based arrival check: for chats Telegram Web parses on bootstrap
+  // (notably numeric peer ids on Web K), the URL already reflects the
+  // target and no clicking is needed.
+  if (pendingNavArrivedByHash(nav)) {
+    log.info("Pending nav: target chat is active via bootstrap hash");
     return;
   }
 
-  await delay(POST_RELOAD_INITIAL_WAIT_MS);
+  // No useful display name to click by — bail quietly instead of looping
+  // 10 times only to warn. This happens for numeric peer ids whose chat
+  // name fell back to the chatId at extraction time.
+  if (!hasUsableChatName(nav)) {
+    log.debug("Pending nav: no display name to click by, giving up quietly", nav);
+    return;
+  }
 
+  const chatName = nav.chatName as string;
   for (let attempt = 0; attempt < POST_RELOAD_MAX_ATTEMPTS; attempt++) {
-    if (currentChatMatches(nav.chatName)) {
-      log.info("Pending nav: chat already active");
+    if (currentChatMatches(chatName) || pendingNavArrivedByHash(nav)) {
+      log.info("Pending nav: chat is active");
       return;
     }
 
-    if (clickVisibleChatByName(nav.chatName)) {
+    if (clickVisibleChatByName(chatName)) {
       await delay(CLICK_NAVIGATION_SETTLE_MS);
-      if (currentChatMatches(nav.chatName)) {
+      if (currentChatMatches(chatName)) {
         log.info("Pending nav: switched via visible chat row");
         return;
       }
@@ -333,9 +345,9 @@ async function consumePendingNav(): Promise<void> {
 
     if (attempt === Math.floor(POST_RELOAD_MAX_ATTEMPTS / 2)) {
       // Halfway through without success: try the sidebar search once.
-      if (await searchAndClickChatByName(nav.chatName)) {
+      if (await searchAndClickChatByName(chatName)) {
         await delay(CLICK_NAVIGATION_SETTLE_MS);
-        if (currentChatMatches(nav.chatName)) {
+        if (currentChatMatches(chatName)) {
           log.info("Pending nav: switched via sidebar search");
           return;
         }
@@ -346,6 +358,23 @@ async function consumePendingNav(): Promise<void> {
   }
 
   log.warn(`Pending nav: gave up after ${POST_RELOAD_MAX_ATTEMPTS} attempts`, nav);
+}
+
+function pendingNavArrivedByHash(nav: PendingNav): boolean {
+  const candidates = [
+    ...(nav.hashCandidates ?? []),
+    ...(nav.hash !== undefined ? [nav.hash] : []),
+  ];
+  return candidates.some((h) => currentHashMatches(h));
+}
+
+function hasUsableChatName(nav: PendingNav): boolean {
+  const name = nav.chatName?.trim();
+  if (!name) return false;
+  // For numeric peers without a public title, the extractor stores chatId as
+  // the name. That's not something we can ever match against chat-row text.
+  if (name === nav.chatId.trim()) return false;
+  return true;
 }
 
 async function navigateToChat(payload: NavigationPayload): Promise<NavigationResult> {
@@ -359,8 +388,8 @@ async function navigateToChat(payload: NavigationPayload): Promise<NavigationRes
   if (payload.chatName && currentChatMatches(payload.chatName)) {
     return { ok: true, method: "already-here" };
   }
-  if (primaryHash !== undefined && currentHashMatches(primaryHash) && !payload.chatName) {
-    return { ok: true, method: "already-here", hash: primaryHash };
+  if (hashes.some((h) => currentHashMatches(h))) {
+    return { ok: true, method: "already-here", ...(primaryHash !== undefined && { hash: primaryHash }) };
   }
 
   // Click-based strategies first — both Telegram Web K and Web A ignore programmatic

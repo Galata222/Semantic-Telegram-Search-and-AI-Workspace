@@ -233,13 +233,14 @@ export function initHandlers(): void {
     const baseUrl = chooseTelegramBaseUrl(existing?.url, hash);
     const url = buildTelegramChatUrl(baseUrl, hash);
     const navigationPayload = {
+      chatId,
       hash,
       hashCandidates,
       ...(chatName !== undefined && { chatName }),
       timestamp,
     };
 
-    log.info("Opening Telegram result:", { chatId, hashCandidates, url });
+    log.info("Opening Telegram result:", { chatId, chatName, hashCandidates, url });
 
     if (existing?.id !== undefined) {
       await chrome.tabs.update(existing.id, { active: true });
@@ -270,6 +271,7 @@ export function initHandlers(): void {
       return { tabId: existing.id, url };
     }
 
+    await setPendingNav({ chatId, chatName, hash, hashCandidates });
     const created = await chrome.tabs.create({ url, active: true });
     if (created.windowId !== undefined) {
       await chrome.windows.update(created.windowId, { focused: true });

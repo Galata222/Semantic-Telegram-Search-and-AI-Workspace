@@ -36,6 +36,7 @@ function patchCrxManifest(): Plugin {
 }
 
 export default defineConfig({
+  base: "./",
   plugins: [
     react(),
     crx({ manifest }),
@@ -44,7 +45,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: false,
     // @xenova/transformers + ONNX runtime together ~800 KB — raise threshold
     chunkSizeWarningLimit: 1000,
     rollupOptions: {
@@ -52,6 +53,16 @@ export default defineConfig({
         // Offscreen document that hosts @xenova/transformers in a browser page
         // context. The service worker talks to it over a runtime Port.
         "src/offscreen/offscreen": "src/offscreen/offscreen.html",
+      },
+      onwarn(warning, warn) {
+        // protobufjs's inquire() helper (bundled inside onnxruntime-web, used
+        // to optionally load Node-only modules) does `eval("re"+"quire")`
+        // guarded in a try/catch that swallows failures — harmless in a
+        // browser/extension context (no global `require`, and our CSP has no
+        // 'unsafe-eval'), but Rollup's static check can't tell that apart
+        // from a real eval risk. Silence just this known-safe case.
+        if (warning.code === "EVAL" && warning.id?.includes("onnxruntime-web")) return;
+        warn(warning);
       },
     },
   },

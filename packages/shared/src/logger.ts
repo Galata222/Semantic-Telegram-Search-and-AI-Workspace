@@ -1,15 +1,18 @@
-// Avoid process/import.meta — use globalThis so this works in browser, SW, and Node tests
-const _g = globalThis as { process?: { env?: { NODE_ENV?: string } } };
-const IS_PROD = _g.process?.env?.["NODE_ENV"] === "production";
-
 type LogLevel = "debug" | "info" | "warn" | "error";
 
-function makeLogger(ns: string) {
+interface Logger {
+  debug(...args: unknown[]): void;
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
+
+function makeLogger(ns: string): Logger {
   const prefix = `[tgs:${ns}]`;
 
   function log(level: LogLevel, ...args: unknown[]): void {
-    if (IS_PROD && level === "debug") return;
-    console[level](prefix, ...args);
+    const writer = console[level] ?? console.log;
+    writer(prefix, ...args);
   }
 
   return {

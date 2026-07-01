@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Telegram Semantic Search",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Privacy-first semantic search and AI workspace for Telegram Web",
   "permissions": [
     "storage",

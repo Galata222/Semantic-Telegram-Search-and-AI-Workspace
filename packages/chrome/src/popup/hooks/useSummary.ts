@@ -63,7 +63,13 @@ export function useSummary(): {
   }, [runGenerate]);
 
   const save = useCallback(async (summary: Summary) => {
-    await chrome.runtime.sendMessage({ type: "SAVE_SUMMARY", payload: { summary } });
+    try {
+      await chrome.runtime.sendMessage({ type: "SAVE_SUMMARY", payload: { summary } });
+    } catch (err) {
+      setError(String(err));
+      setGenerateState("error");
+      return;
+    }
     setSaved((prev) => {
       const idx = prev.findIndex((s) => s.id === summary.id);
       if (idx >= 0) {
@@ -84,8 +90,12 @@ export function useSummary(): {
   }, []);
 
   const remove = useCallback(async (id: string) => {
-    await chrome.runtime.sendMessage({ type: "DELETE_SUMMARY", payload: { id } });
-    setSaved((prev) => prev.filter((s) => s.id !== id));
+    try {
+      await chrome.runtime.sendMessage({ type: "DELETE_SUMMARY", payload: { id } });
+      setSaved((prev) => prev.filter((s) => s.id !== id));
+    } catch (err) {
+      console.error("Failed to delete summary:", err);
+    }
   }, []);
 
   return { saved, generateState, preview, error, generateChat, generateWorkspace, save, discard, remove };

@@ -18,11 +18,15 @@ export function useSettings(): {
   }, []);
 
   const update = useCallback(async (patch: Partial<Settings>) => {
-    const res: { ok: boolean; result: Settings } = await chrome.runtime.sendMessage({
-      type: "UPDATE_SETTINGS",
-      payload: patch,
-    });
-    if (res.ok) setSettings(res.result);
+    try {
+      const res: { ok: boolean; result: Settings } = await chrome.runtime.sendMessage({
+        type: "UPDATE_SETTINGS",
+        payload: patch,
+      });
+      if (res.ok) setSettings(res.result);
+    } catch (err) {
+      console.error("Failed to update settings:", err);
+    }
   }, []);
 
   return { settings, update };

@@ -1,8 +1,38 @@
-import { v1Extractor } from "./extractor/v1/message.js";
-import { createLogger } from "@telegram-search/shared";
+import { v1Extractor, PEER_TITLE_CANDIDATES } from "./extractor/v1/message.js";
 import type { ParsedMessage } from "./extractor/types.js";
 
-const log = createLogger("observer");
+const log = createContentLogger("observer");
+
+type LogLevel = "debug" | "info" | "warn" | "error";
+
+function createContentLogger(ns: string): Record<LogLevel, (...args: unknown[]) => void> {
+  const prefix = `[tgs:${ns}]`;
+  return {
+    debug: (...args) => console.debug(prefix, ...args),
+    info: (...args) => console.info(prefix, ...args),
+    warn: (...args) => console.warn(prefix, ...args),
+    error: (...args) => console.error(prefix, ...args),
+  };
+}
+
+// Telegram Web's own bootstrap throws this (as an unhandled rejection in the
+// page's own script, not ours) when we navigate straight to a chat id it has
+// no valid access_hash for — typically a basic-group id that has since been
+// migrated to a supergroup. We can't prevent it, but we can detect it so we
+// fail fast instead of burning the full click/search retry budget.
+let peerInvalidAt: number | null = null;
+
+window.addEventListener("unhandledrejection", (event) => {
+  if (!isPeerIdInvalid(event.reason)) return;
+  peerInvalidAt = Date.now();
+  log.warn("Telegram rejected the target chat (PEER_ID_INVALID) — it may have been migrated or is no longer accessible");
+});
+
+function isPeerIdInvalid(reason: unknown): boolean {
+  if (!reason || typeof reason !== "object") return false;
+  const r = reason as { type?: unknown; message?: unknown };
+  return r.type === "PEER_ID_INVALID" || (typeof r.message === "string" && r.message.includes("PEER_ID_INVALID"));
+}
 
 // Ordered by specificity — first match wins.
 // document.body is the guaranteed fallback so we never give up.
@@ -22,14 +52,17 @@ const CHAT_ROOT_CANDIDATES = [
   "body",
 ];
 
-const ACTIVE_CHAT_TITLE_CANDIDATES = [
-  ".chat-info .peer-title",
-  ".ChatInfo .peer-title",
-  ".top .peer-title",
-  "#column-center .info .peer-title",
-  ".sidebar-header .peer-title",
-  ".MiddleHeader .peer-title",
-  ".MiddleHeader .title",
+// Shared with the extractor's PEER_TITLE — both identify "the currently open
+// chat's title element" and must stay in sync (see message.ts for why).
+const ACTIVE_CHAT_TITLE_CANDIDATES = PEER_TITLE_CANDIDATES.join(", ");
+
+const ACTIVE_CHAT_HEADER_CANDIDATES = [
+  "#column-center .chat-info",
+  "#column-center header",
+  ".chat-info",
+  ".ChatInfo",
+  ".MiddleHeader",
+  "[data-testid='MiddleHeader']",
 ].join(", ");
 
 const CHAT_LIST_ROOT_CANDIDATES = [
@@ -44,19 +77,26 @@ const CHAT_LIST_ROOT_CANDIDATES = [
 
 const CHAT_ROW_CANDIDATES = [
   ".chatlist-chat",
+  ".chat-item",
   ".ListItem-button",
+  ".ListItem",
   ".chat-item-clickable",
   "[data-peer-id]",
   "a[href*='#']",
+  "[role='listitem']",
+  "[role='option']",
 ].join(", ");
 
 const CHAT_ROW_TITLE_CANDIDATES = [
   ".peer-title",
   ".title",
+  ".row-title",
+  ".ListItem-title",
   ".fullName",
   ".user-title",
   ".dialog-title",
   ".info .name",
+  ".name",
   "h3",
 ].join(", ");
 
@@ -86,6 +126,7 @@ const POST_RELOAD_RETRY_INTERVAL_MS = 800;
 const POST_RELOAD_MAX_ATTEMPTS = 10;
 
 interface NavigationPayload {
+  readonly chatId?: string;
   readonly hash?: string;
   readonly hashCandidates?: string[];
   readonly chatName?: string;
@@ -312,14 +353,6 @@ async function consumePendingNav(): Promise<void> {
 
   await delay(POST_RELOAD_INITIAL_WAIT_MS);
 
-  // Hash-based arrival check: for chats Telegram Web parses on bootstrap
-  // (notably numeric peer ids on Web K), the URL already reflects the
-  // target and no clicking is needed.
-  if (pendingNavArrivedByHash(nav)) {
-    log.info("Pending nav: target chat is active via bootstrap hash");
-    return;
-  }
-
   // No useful display name to click by — bail quietly instead of looping
   // 10 times only to warn. This happens for numeric peer ids whose chat
   // name fell back to the chatId at extraction time.
@@ -330,7 +363,7 @@ async function consumePendingNav(): Promise<void> {
 
   const chatName = nav.chatName as string;
   for (let attempt = 0; attempt < POST_RELOAD_MAX_ATTEMPTS; attempt++) {
-    if (currentChatMatches(chatName) || pendingNavArrivedByHash(nav)) {
+    if (currentChatMatches(chatName)) {
       log.info("Pending nav: chat is active");
       return;
     }
@@ -343,8 +376,7 @@ async function consumePendingNav(): Promise<void> {
       }
     }
 
-    if (attempt === Math.floor(POST_RELOAD_MAX_ATTEMPTS / 2)) {
-      // Halfway through without success: try the sidebar search once.
+    if (shouldTrySidebarSearch(attempt)) {
       if (await searchAndClickChatByName(chatName)) {
         await delay(CLICK_NAVIGATION_SETTLE_MS);
         if (currentChatMatches(chatName)) {
@@ -357,15 +389,14 @@ async function consumePendingNav(): Promise<void> {
     await delay(POST_RELOAD_RETRY_INTERVAL_MS);
   }
 
-  log.warn(`Pending nav: gave up after ${POST_RELOAD_MAX_ATTEMPTS} attempts`, nav);
-}
-
-function pendingNavArrivedByHash(nav: PendingNav): boolean {
-  const candidates = [
-    ...(nav.hashCandidates ?? []),
-    ...(nav.hash !== undefined ? [nav.hash] : []),
-  ];
-  return candidates.some((h) => currentHashMatches(h));
+  if (peerInvalidAt !== null) {
+    log.warn(
+      `Pending nav: gave up after ${POST_RELOAD_MAX_ATTEMPTS} attempts — Telegram rejected this chat (PEER_ID_INVALID), it has likely been migrated or is no longer accessible`,
+      JSON.stringify(nav),
+    );
+  } else {
+    log.warn(`Pending nav: gave up after ${POST_RELOAD_MAX_ATTEMPTS} attempts`, JSON.stringify(nav));
+  }
 }
 
 function hasUsableChatName(nav: PendingNav): boolean {
@@ -383,12 +414,13 @@ async function navigateToChat(payload: NavigationPayload): Promise<NavigationRes
     ...(payload.hash ? [payload.hash] : []),
   ]);
   const primaryHash = hashes[0];
+  const hasVerifiableChatName = Boolean(payload.chatName?.trim());
 
   // Short-circuit: already on the target chat.
   if (payload.chatName && currentChatMatches(payload.chatName)) {
     return { ok: true, method: "already-here" };
   }
-  if (hashes.some((h) => currentHashMatches(h))) {
+  if (!hasVerifiableChatName && hashes.some((h) => currentHashMatches(h))) {
     return { ok: true, method: "already-here", ...(primaryHash !== undefined && { hash: primaryHash }) };
   }
 
@@ -413,20 +445,25 @@ async function navigateToChat(payload: NavigationPayload): Promise<NavigationRes
 
   // Last in-page attempt: programmatic hash. Usually a no-op against TG's router,
   // but harmless to try and occasionally works on Web K.
+  let hashRejectedByTelegram = false;
   for (const hash of hashes) {
+    peerInvalidAt = null;
     window.location.hash = hash;
     await delay(HASH_NAVIGATION_SETTLE_MS);
 
     if (payload.chatName ? currentChatMatches(payload.chatName) : currentHashMatches(hash)) {
       return { ok: true, method: "hash", hash };
     }
+    if (peerInvalidAt !== null) hashRejectedByTelegram = true;
   }
 
   return {
     ok: false,
     method: "all-failed",
     ...(primaryHash !== undefined && { hash: primaryHash }),
-    error: "Telegram did not switch to the requested chat",
+    error: hashRejectedByTelegram
+      ? "Telegram rejected this chat (PEER_ID_INVALID) — it may have been migrated or is no longer accessible"
+      : "Telegram did not switch to the requested chat",
   };
 }
 
@@ -443,6 +480,11 @@ function currentChatMatches(chatName: string): boolean {
     if (isSameChatLabel(current, target)) return true;
   }
 
+  for (const el of document.querySelectorAll<HTMLElement>(ACTIVE_CHAT_HEADER_CANDIDATES)) {
+    const current = normalizeText(el.textContent ?? "");
+    if (current.includes(target)) return true;
+  }
+
   return false;
 }
 
@@ -454,7 +496,7 @@ function clickVisibleChatByName(chatName: string): boolean {
     for (const row of root.querySelectorAll<HTMLElement>(CHAT_ROW_CANDIDATES)) {
       const title = getChatRowTitle(row);
       if (title && isSameChatLabel(normalizeText(title), target)) {
-        row.click();
+        clickTelegramElement(row);
         return true;
       }
     }
@@ -465,11 +507,23 @@ function clickVisibleChatByName(chatName: string): boolean {
 
 async function searchAndClickChatByName(chatName: string): Promise<boolean> {
   const input = findSidebarSearchInput();
-  if (!input) return false;
+  if (!input) {
+    log.debug("Sidebar search: no usable search input found in the chat list");
+    return false;
+  }
 
   setSearchInputValue(input, chatName);
-  await delay(SIDEBAR_SEARCH_SETTLE_MS);
+  const deadline = Date.now() + SIDEBAR_SEARCH_SETTLE_MS;
+  do {
+    if (clickVisibleChatByName(chatName)) return true;
+    await delay(150);
+  } while (Date.now() < deadline);
+
   return clickVisibleChatByName(chatName);
+}
+
+function shouldTrySidebarSearch(attempt: number): boolean {
+  return attempt === 1 || attempt === 4 || attempt === 7;
 }
 
 function getChatListRoots(): Element[] {
@@ -489,7 +543,7 @@ function getChatRowTitle(row: Element): string | null {
   const aria = row.getAttribute("aria-label")?.trim();
   if (aria) return aria;
 
-  return null;
+  return row.textContent?.trim() || null;
 }
 
 function findSidebarSearchInput(): HTMLElement | null {
@@ -499,11 +553,19 @@ function findSidebarSearchInput(): HTMLElement | null {
 
 function isUsableSearchInput(el: HTMLElement): boolean {
   if (el instanceof HTMLInputElement) {
-    const hint = `${el.placeholder} ${el.ariaLabel ?? ""}`.toLowerCase();
-    return hint.includes("search") || el.type === "search";
+    const hint = `${el.placeholder} ${el.ariaLabel ?? ""} ${el.getAttribute("data-placeholder") ?? ""} ${el.title}`.toLowerCase();
+    // The "search" hint text is only present in English — Telegram Web
+    // localises placeholders, so fall back to structural position (the only
+    // text input inside the chat list sidebar) for non-English UIs.
+    return hint.includes("search") || el.type === "search" || isInsideChatList(el);
   }
 
-  const hint = `${el.getAttribute("placeholder") ?? ""} ${el.getAttribute("aria-label") ?? ""}`.toLowerCase();
+  const hint = [
+    el.getAttribute("placeholder"),
+    el.getAttribute("aria-label"),
+    el.getAttribute("data-placeholder"),
+    el.getAttribute("title"),
+  ].join(" ").toLowerCase();
   return el.isContentEditable && (hint.includes("search") || isInsideChatList(el));
 }
 
@@ -519,9 +581,15 @@ function setSearchInputValue(el: HTMLElement, value: string): void {
     if (descriptor?.set) descriptor.set.call(el, value);
     else el.value = value;
   } else {
-    el.textContent = value;
+    setContentEditableValue(el, value);
   }
 
+  el.dispatchEvent(new InputEvent("beforeinput", {
+    bubbles: true,
+    cancelable: true,
+    inputType: "insertText",
+    data: value,
+  }));
   el.dispatchEvent(new InputEvent("input", {
     bubbles: true,
     cancelable: true,
@@ -529,6 +597,44 @@ function setSearchInputValue(el: HTMLElement, value: string): void {
     data: value,
   }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
+  el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: value[value.length - 1] ?? "" }));
+}
+
+function setContentEditableValue(el: HTMLElement, value: string): void {
+  el.textContent = "";
+
+  const selection = window.getSelection();
+  if (selection) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  let inserted = false;
+  try {
+    inserted = document.execCommand("insertText", false, value);
+  } catch {
+    inserted = false;
+  }
+
+  if (!inserted || normalizeText(el.textContent ?? "") !== normalizeText(value)) {
+    el.textContent = value;
+  }
+}
+
+function clickTelegramElement(row: HTMLElement): void {
+  const clickable = row.closest<HTMLElement>(
+    "a, button, [role='button'], .chatlist-chat, .ListItem-button, .ListItem, .chat-item-clickable",
+  ) ?? row;
+
+  clickable.scrollIntoView({ block: "center", inline: "nearest" });
+  clickable.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: 1 }));
+  clickable.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  clickable.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 1 }));
+  clickable.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+  clickable.click();
 }
 
 function normalizeHash(hash: string): string {

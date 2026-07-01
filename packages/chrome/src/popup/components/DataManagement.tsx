@@ -43,24 +43,40 @@ export function DataManagement(): JSX.Element {
   useEffect(() => { refresh(); }, [refresh]);
 
   const deleteChat = async (chatId: string) => {
-    await chrome.runtime.sendMessage({ type: "DELETE_CHAT_INDEX", payload: { chatId } });
-    setChatIds((prev) => prev.filter((id) => id !== chatId));
+    try {
+      await chrome.runtime.sendMessage({ type: "DELETE_CHAT_INDEX", payload: { chatId } });
+      setChatIds((prev) => prev.filter((id) => id !== chatId));
+    } catch (err) {
+      console.error("Failed to delete chat index:", err);
+    }
   };
 
   const deleteWorkspaceIndex = async (workspaceId: string) => {
-    await chrome.runtime.sendMessage({ type: "DELETE_WORKSPACE_INDEX", payload: { workspaceId } });
+    try {
+      await chrome.runtime.sendMessage({ type: "DELETE_WORKSPACE_INDEX", payload: { workspaceId } });
+    } catch (err) {
+      console.error("Failed to unlink workspace messages:", err);
+    }
   };
 
   const deleteWorkspace = async (workspaceId: string) => {
-    await chrome.runtime.sendMessage({ type: "DELETE_WORKSPACE", payload: { id: workspaceId } });
-    setWorkspaces((prev) => prev.filter((w) => w.id !== workspaceId));
+    try {
+      await chrome.runtime.sendMessage({ type: "DELETE_WORKSPACE", payload: { id: workspaceId } });
+      setWorkspaces((prev) => prev.filter((w) => w.id !== workspaceId));
+    } catch (err) {
+      console.error("Failed to delete workspace:", err);
+    }
   };
 
   const clearAll = async () => {
-    await chrome.runtime.sendMessage({ type: "CLEAR_ALL_DATA" });
-    setChatIds([]);
-    // Workspaces live in chrome.storage, not IndexedDB — clearAll only wipes IndexedDB
-    refresh();
+    try {
+      await chrome.runtime.sendMessage({ type: "CLEAR_ALL_DATA" });
+      setChatIds([]);
+      // Workspaces live in chrome.storage, not IndexedDB — clearAll only wipes IndexedDB
+      refresh();
+    } catch (err) {
+      console.error("Failed to clear all data:", err);
+    }
   };
 
   const barColor =

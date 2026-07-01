@@ -22,16 +22,24 @@ export function useWorkspaces(): {
   useEffect(() => { refresh(); }, [refresh]);
 
   const createWorkspace = useCallback(async (input: CreateWorkspaceInput) => {
-    const res: { ok: boolean; result: Workspace } = await chrome.runtime.sendMessage({
-      type: "CREATE_WORKSPACE",
-      payload: input,
-    });
-    if (res.ok) setWorkspaces((prev) => [...prev, res.result]);
+    try {
+      const res: { ok: boolean; result: Workspace } = await chrome.runtime.sendMessage({
+        type: "CREATE_WORKSPACE",
+        payload: input,
+      });
+      if (res.ok) setWorkspaces((prev) => [...prev, res.result]);
+    } catch (err) {
+      console.error("Failed to create workspace:", err);
+    }
   }, []);
 
   const deleteWorkspace = useCallback(async (id: string) => {
-    await chrome.runtime.sendMessage({ type: "DELETE_WORKSPACE", payload: { id } });
-    setWorkspaces((prev) => prev.filter((w) => w.id !== id));
+    try {
+      await chrome.runtime.sendMessage({ type: "DELETE_WORKSPACE", payload: { id } });
+      setWorkspaces((prev) => prev.filter((w) => w.id !== id));
+    } catch (err) {
+      console.error("Failed to delete workspace:", err);
+    }
   }, []);
 
   return { workspaces, createWorkspace, deleteWorkspace, refresh };

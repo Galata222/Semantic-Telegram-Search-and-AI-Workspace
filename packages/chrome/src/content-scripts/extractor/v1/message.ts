@@ -37,16 +37,31 @@ const TEXT = [
 const TIMESTAMP = [".time-inner", ".message-time", ".time"].join(", ");
 
 // /k/ peer title lives in #column-center; /a/ uses .ChatInfo or .chat-info header
-const PEER_TITLE = [
+// Kept in sync with telegram-observer.ts's navigation-verification selectors —
+// both identify "the currently open chat's title element" and must agree, or
+// a mismatch here silently falls back to storing the raw chatId as chatName
+// (see extractChatContext below), which then makes that message permanently
+// unnavigable-to-by-name.
+export const PEER_TITLE_CANDIDATES = [
   ".chat-info .peer-title",
+  ".chat-info .title",
+  ".chat-info [dir='auto']",
   ".ChatInfo .peer-title",
+  ".ChatInfo .title",
   ".top .peer-title",
+  ".top .title",
   "#column-center .info .peer-title",
+  "#column-center .info .title",
+  "#column-center header .peer-title",
+  "#column-center header .title",
   ".sidebar-header .peer-title",
-  // /a/ header fallback
+  ".sidebar-header .title",
   ".MiddleHeader .peer-title",
   ".MiddleHeader .title",
-].join(", ");
+  "[data-testid='MiddleHeader'] .peer-title",
+  "[data-testid='MiddleHeader'] .title",
+];
+const PEER_TITLE = PEER_TITLE_CANDIDATES.join(", ");
 
 // Both clients use .attachment for media; /a/ also uses .media-inner
 const PHOTO_THUMB = ".media-photo, .attachment-photo, img.thumbnail, .media-inner img";

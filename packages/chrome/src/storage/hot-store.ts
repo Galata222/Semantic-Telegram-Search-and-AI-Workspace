@@ -1,6 +1,7 @@
 import type { IStorageService, StorageUsage, MessageQuery } from "@telegram-search/core";
 import type { Message, IndexedFile } from "@telegram-search/core";
-import { db } from "./db.js";
+import { db, type ColdChunk } from "./db.js";
+import { ColdArchive } from "./cold-archive.js";
 
 export interface ChatInfo {
   readonly id: string;
@@ -14,6 +15,14 @@ export interface ChatInfo {
  * getAllMessages() powers the BM25 search in SearchService.
  */
 export class HotStore implements IStorageService {
+  private readonly coldArchive = new ColdArchive();
+  private coldArchiveReady: Promise<void> | null = null;
+
+  private ensureColdArchive(): Promise<void> {
+    if (!this.coldArchiveReady) this.coldArchiveReady = this.coldArchive.init();
+    return this.coldArchiveReady;
+  }
+
   async putMessage(message: Message): Promise<void> {
     await db.messages.put(message);
   }
@@ -23,7 +32,11 @@ export class HotStore implements IStorageService {
   }
 
   async getMessagesByChatId(chatId: string): Promise<Message[]> {
-    return db.messages.where("chatId").equals(chatId).toArray();
+    const [hot, cold] = await Promise.all([
+      db.messages.where("chatId").equals(chatId).toArray(),
+      this.getArchivedMessages({ chatIds: [chatId] }),
+    ]);
+    return [...hot, ...cold];
   }
 
   async getMessagesByWorkspaceId(workspaceId: string): Promise<Message[]> {
@@ -46,10 +59,48 @@ export class HotStore implements IStorageService {
     const offset = query?.offset ?? 0;
     const limit = query?.limit ?? 5000;
 
-    if (offset > 0) {
-      return collection.offset(offset).limit(limit).toArray();
+    const [hot, cold] = await Promise.all([
+      offset > 0
+        ? collection.offset(offset).limit(limit).toArray()
+        : collection.limit(limit).toArray(),
+      this.getArchivedMessages({
+        ...(query?.dateFrom !== undefined && { dateFrom: query.dateFrom }),
+        ...(query?.dateTo !== undefined && { dateTo: query.dateTo }),
+      }),
+    ]);
+
+    return [...hot, ...cold]
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, limit);
+  }
+
+  /**
+   * Decrypt only the cold chunks relevant to `opts`, using chunk metadata
+   * (chatIds / timestamp range) to skip chunks that can't match — avoids
+   * paying decryption cost for archived data outside the query's scope.
+   */
+  private async getArchivedMessages(opts: {
+    chatIds?: string[];
+    dateFrom?: number;
+    dateTo?: number;
+  }): Promise<Message[]> {
+    const chunks = await db.coldChunks.toArray();
+    const relevant = chunks.filter((chunk) => isChunkRelevant(chunk, opts));
+    if (relevant.length === 0) return [];
+
+    await this.ensureColdArchive();
+    const decrypted = await Promise.all(
+      relevant.map((chunk) => this.coldArchive.retrieveChunk(chunk.id))
+    );
+
+    let messages = decrypted.flat();
+    if (opts.chatIds) {
+      const wanted = new Set(opts.chatIds);
+      messages = messages.filter((m) => wanted.has(m.chatId));
     }
-    return collection.limit(limit).toArray();
+    if (opts.dateFrom !== undefined) messages = messages.filter((m) => m.timestamp >= opts.dateFrom!);
+    if (opts.dateTo !== undefined) messages = messages.filter((m) => m.timestamp <= opts.dateTo!);
+    return messages;
   }
 
   async getChatIds(): Promise<string[]> {
@@ -102,15 +153,20 @@ export class HotStore implements IStorageService {
     return db.files.where("messageId").equals(messageId).toArray();
   }
 
-  archiveOldMessages(_olderThanMs: number): Promise<number> {
-    return Promise.resolve(0);
+  async archiveOldMessages(olderThanMs: number): Promise<number> {
+    await this.ensureColdArchive();
+    return this.coldArchive.runArchiveCycle(olderThanMs);
   }
 
   async getUsage(): Promise<StorageUsage> {
-    const [messageCount, fileCount] = await Promise.all([
+    const [hotMessageCount, fileCount, coldChunks] = await Promise.all([
       db.messages.count(),
       db.files.count(),
+      db.coldChunks.toArray(),
     ]);
+
+    const coldBytes = coldChunks.reduce((sum, c) => sum + c.ciphertext.length, 0);
+    const archivedMessageCount = coldChunks.reduce((sum, c) => sum + c.messageCount, 0);
 
     let hotBytes = 0;
     let quotaBytes: number | undefined;
@@ -123,7 +179,9 @@ export class HotStore implements IStorageService {
     }
 
     return {
-      hotBytes, coldBytes: 0, messageCount, fileCount,
+      hotBytes, coldBytes,
+      messageCount: hotMessageCount + archivedMessageCount,
+      fileCount,
       ...(quotaBytes !== undefined && { quotaBytes }),
     };
   }
@@ -162,4 +220,15 @@ function formatChatFallback(chatId: string): string {
   if (!trimmed) return "Unknown chat";
   if (/^-?\d+$/.test(trimmed)) return "Unknown chat";
   return trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
+}
+
+/** Cheap pre-filter using chunk metadata only — no decryption needed to rule a chunk out. */
+function isChunkRelevant(
+  chunk: ColdChunk,
+  opts: { chatIds?: string[]; dateFrom?: number; dateTo?: number },
+): boolean {
+  if (opts.chatIds && !opts.chatIds.some((id) => chunk.chatIds.includes(id))) return false;
+  if (opts.dateFrom !== undefined && chunk.newestTimestamp < opts.dateFrom) return false;
+  if (opts.dateTo !== undefined && chunk.oldestTimestamp > opts.dateTo) return false;
+  return true;
 }

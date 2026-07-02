@@ -3,6 +3,7 @@ export type { Message, MessageType, Attachment } from "./models/Message.js";
 export type { Workspace, WorkspaceType } from "./models/Workspace.js";
 export type { SearchResult, SearchResponse, RetrievalMode } from "./models/SearchResult.js";
 export type { IndexedFile, FileCategory } from "./models/IndexedFile.js";
+export { categorizeFile } from "./models/IndexedFile.js";
 
 // interfaces
 export type { IIndexerService, IndexStats } from "./interfaces/IndexerService.js";
@@ -28,3 +29,4 @@ export { SummaryService } from "./services/SummaryService.js";
 export type { Summary, SummarySource, SummaryProvider } from "./services/SummaryService.js";
 export { EmbeddingQueueService } from "./services/EmbeddingQueueService.js";
 export type { EmbeddingProvider, OnEmbeddingReady } from "./services/EmbeddingQueueService.js";
+export { cosineSimilarity } from "./services/similarity.js";

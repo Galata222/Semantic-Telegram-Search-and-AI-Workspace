@@ -2,7 +2,9 @@ import type { ISearchService, SearchOptions } from "../interfaces/SearchService.
 import type { IStorageService } from "../interfaces/StorageService.js";
 import type { SearchResponse, SearchResult, RetrievalMode } from "../models/SearchResult.js";
 import type { Message } from "../models/Message.js";
+import { categorizeFile } from "../models/IndexedFile.js";
 import { tokenize } from "./IndexerService.js";
+import { cosineSimilarity } from "./similarity.js";
 import { AI_LEVELS } from "@telegram-search/shared";
 
 const K1 = 1.5;
@@ -109,7 +111,7 @@ export class SearchService implements ISearchService {
     const reranked = pool
       .map(({ msg, score }) => {
         const bm25Norm = maxBm25 > 0 ? score / maxBm25 : 0;
-        const semantic = msg.embedding ? dotProduct(queryVector, msg.embedding) : null;
+        const semantic = msg.embedding ? cosineSimilarity(queryVector, msg.embedding) : null;
         // When embedding is available: 70 % semantic + 30 % BM25
         // When not yet embedded: fall back to BM25 score only
         const finalScore = semantic !== null
@@ -177,7 +179,7 @@ export class SearchService implements ISearchService {
     }
 
     const scored = embedded
-      .map((msg) => ({ msg, score: dotProduct(queryVector, msg.embedding) }))
+      .map((msg) => ({ msg, score: cosineSimilarity(queryVector, msg.embedding) }))
       .sort((a, b) => b.score - a.score);
 
     const limit = options.limit ?? DEFAULT_LIMIT;
@@ -227,6 +229,11 @@ export class SearchService implements ISearchService {
       msgs = msgs.filter((m) => types.has(m.type));
     }
 
+    if (f?.fileTypes && f.fileTypes.length > 0) {
+      const types = new Set(f.fileTypes);
+      msgs = msgs.filter((m) => messageHasFileType(m, types));
+    }
+
     return msgs;
   }
 
@@ -237,18 +244,16 @@ export class SearchService implements ISearchService {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/** Dot product of two vectors (correct for L2-normalised embeddings = cosine sim). */
-function dotProduct(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length);
-  let sum = 0;
-  for (let i = 0; i < len; i++) sum += (a[i] as number) * (b[i] as number);
-  return sum;
-}
-
 function countOccurrences(tokens: string[], term: string): number {
   let count = 0;
   for (const t of tokens) if (t === term) count++;
   return count;
+}
+
+/** True if the message carries a file/link matching any of the requested categories. */
+function messageHasFileType(msg: Message, types: Set<string>): boolean {
+  if (types.has("link") && msg.links.length > 0) return true;
+  return msg.attachments.some((att) => types.has(categorizeFile(att.mimeType, att.name)));
 }
 
 function applyDateFilter(msgs: Message[], from?: number, to?: number): Message[] {

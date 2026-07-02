@@ -33,10 +33,3 @@ chrome.runtime.onMessage.addListener(
     return true;
   }
 );
-
-export async function sendToContent(
-  tabId: number,
-  message: PlatformMessage
-): Promise<unknown> {
-  return chrome.tabs.sendMessage(tabId, message);
-}

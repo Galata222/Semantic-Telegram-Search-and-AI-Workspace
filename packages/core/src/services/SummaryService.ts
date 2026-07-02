@@ -10,6 +10,10 @@ export interface Summary {
   readonly actionItems: string[];
   readonly generatedAt: number;
   readonly source: SummarySource;
+  /** Focus prompt used to generate this summary, retained so it can be regenerated identically. */
+  readonly hint?: string;
+  /** True once the user has hand-edited the generated text. */
+  readonly edited?: boolean;
 }
 
 export interface SummaryProvider {
@@ -42,6 +46,7 @@ export class SummaryService {
       actionItems,
       generatedAt: Date.now(),
       source: this.provider.source,
+      ...(hint !== undefined && { hint }),
     };
   }
 
@@ -57,6 +62,7 @@ export class SummaryService {
       actionItems,
       generatedAt: Date.now(),
       source: this.provider.source,
+      ...(hint !== undefined && { hint }),
     };
   }
 

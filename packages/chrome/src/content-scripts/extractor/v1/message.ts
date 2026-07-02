@@ -36,32 +36,39 @@ const TEXT = [
 // .time-inner (/k/), .time (/a/ and /k/)  — both carry data-timestamp in seconds
 const TIMESTAMP = [".time-inner", ".message-time", ".time"].join(", ");
 
-// /k/ peer title lives in #column-center; /a/ uses .ChatInfo or .chat-info header
+// /k/ peer title lives in #column-center; /a/ uses .ChatInfo/MiddleHeader.
 // Kept in sync with telegram-observer.ts's navigation-verification selectors —
 // both identify "the currently open chat's title element" and must agree, or
 // a mismatch here silently falls back to storing the raw chatId as chatName
 // (see extractChatContext below), which then makes that message permanently
 // unnavigable-to-by-name.
 export const PEER_TITLE_CANDIDATES = [
-  ".chat-info .peer-title",
-  ".chat-info .title",
-  ".chat-info [dir='auto']",
-  ".ChatInfo .peer-title",
-  ".ChatInfo .title",
-  ".top .peer-title",
-  ".top .title",
+  "#column-center .chat-info .peer-title",
+  "#column-center .chat-info .title",
+  "#column-center .chat-info [dir='auto']",
   "#column-center .info .peer-title",
   "#column-center .info .title",
+  "#column-center .info [dir='auto']",
   "#column-center header .peer-title",
   "#column-center header .title",
-  ".sidebar-header .peer-title",
-  ".sidebar-header .title",
+  "#column-center header [dir='auto']",
+  "#column-center .top .peer-title",
+  "#column-center .top .title",
+  ".chat .chat-info .peer-title",
+  ".chat .chat-info .title",
+  ".chat .chat-info [dir='auto']",
+  ".chat .top .peer-title",
+  ".chat .top .title",
   ".MiddleHeader .peer-title",
   ".MiddleHeader .title",
+  ".MiddleHeader [dir='auto']",
   "[data-testid='MiddleHeader'] .peer-title",
   "[data-testid='MiddleHeader'] .title",
+  "[data-testid='MiddleHeader'] [dir='auto']",
+  ".ChatInfo .peer-title",
+  ".ChatInfo .title",
+  ".ChatInfo [dir='auto']",
 ];
-const PEER_TITLE = PEER_TITLE_CANDIDATES.join(", ");
 
 // Both clients use .attachment for media; /a/ also uses .media-inner
 const PHOTO_THUMB = ".media-photo, .attachment-photo, img.thumbnail, .media-inner img";
@@ -135,13 +142,21 @@ export const v1Extractor: ExtractorV1 = {
     const chatId = peerMatch?.[1] ?? peerMatch?.[2] ?? null;
     if (!chatId) return null;
 
-    const nameEl = document.querySelector(PEER_TITLE);
+    const nameEl = findFirstTextElement(PEER_TITLE_CANDIDATES);
     const chatName = nameEl?.textContent?.trim() ?? chatId;
     return { chatId, chatName };
   },
 };
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+function findFirstTextElement(selectors: readonly string[]): HTMLElement | null {
+  for (const selector of selectors) {
+    const el = document.querySelector<HTMLElement>(selector);
+    if (el?.textContent?.trim()) return el;
+  }
+  return null;
+}
 
 /**
  * Read text from a message element while stripping metadata injected by TG Web A.

@@ -3,8 +3,11 @@ import type { Workspace, Summary } from "@telegram-search/core";
 import { useSummary } from "../hooks/useSummary.js";
 
 export function SummaryPanel(): JSX.Element {
-  const { saved, generateState, preview, error, generateChat, generateWorkspace, save, discard, remove } =
-    useSummary();
+  const {
+    saved, generateState, preview, error,
+    generateChat, generateWorkspace, save, discard, remove,
+    regenerate, editSummary,
+  } = useSummary();
 
   const [chats, setChats] = useState<{ id: string; name: string }[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -145,7 +148,7 @@ export function SummaryPanel(): JSX.Element {
           <hr style={dividerStyle} />
           <div>
             <SectionLabel>Preview</SectionLabel>
-            <SummaryCard summary={preview} onDelete={null} />
+            <SummaryCard summary={preview} onDelete={null} onRegenerate={null} onEdit={null} />
             <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
               <button onClick={() => void save(preview)} style={primaryBtn}>
                 Save summary
@@ -166,7 +169,13 @@ export function SummaryPanel(): JSX.Element {
             <SectionLabel>Saved ({saved.length})</SectionLabel>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               {saved.map((s) => (
-                <SummaryCard key={s.id} summary={s} onDelete={() => void remove(s.id)} />
+                <SummaryCard
+                  key={s.id}
+                  summary={s}
+                  onDelete={() => void remove(s.id)}
+                  onRegenerate={() => void regenerate(s)}
+                  onEdit={(text) => void editSummary(s.id, text)}
+                />
               ))}
             </div>
           </div>
@@ -185,11 +194,18 @@ export function SummaryPanel(): JSX.Element {
 function SummaryCard({
   summary,
   onDelete,
+  onRegenerate,
+  onEdit,
 }: {
   summary: Summary;
   onDelete: (() => void) | null;
+  onRegenerate: (() => void) | null;
+  onEdit: ((text: string) => void) | null;
 }): JSX.Element {
   const [expanded, setExpanded] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [draftText, setDraftText] = useState(summary.text);
+  const [regenerating, setRegenerating] = useState(false);
 
   const date = new Date(summary.generatedAt).toLocaleDateString(undefined, {
     year: "numeric", month: "short", day: "numeric",
@@ -204,6 +220,26 @@ function SummaryCard({
     ? `Workspace`
     : "General";
 
+  const startEdit = () => {
+    setDraftText(summary.text);
+    setEditing(true);
+  };
+
+  const saveEdit = () => {
+    if (draftText.trim() && onEdit) onEdit(draftText.trim());
+    setEditing(false);
+  };
+
+  const handleRegenerate = async () => {
+    if (!onRegenerate || regenerating) return;
+    setRegenerating(true);
+    try {
+      await Promise.resolve(onRegenerate());
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
   return (
     <div style={cardStyle}>
       {/* Card header */}
@@ -212,6 +248,9 @@ function SummaryCard({
           <SourceBadge source={summary.source} />
           <span style={{ fontSize: 11, color: "#888" }}>{scopeLabel}</span>
           <span style={{ fontSize: 11, color: "#bbb" }}>{date} {time}</span>
+          {summary.edited && (
+            <span style={{ fontSize: 10, color: "#999", fontStyle: "italic" }}>edited</span>
+          )}
         </div>
         <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
           <button
@@ -221,6 +260,21 @@ function SummaryCard({
           >
             {expanded ? "▲" : "▼"}
           </button>
+          {onEdit && !editing && (
+            <button onClick={startEdit} style={iconBtn} title="Edit summary">
+              ✎
+            </button>
+          )}
+          {onRegenerate && (
+            <button
+              onClick={() => void handleRegenerate()}
+              disabled={regenerating}
+              style={{ ...iconBtn, cursor: regenerating ? "wait" : "pointer" }}
+              title="Regenerate summary"
+            >
+              {regenerating ? "…" : "↻"}
+            </button>
+          )}
           {onDelete && (
             <button onClick={onDelete} style={{ ...iconBtn, color: "#e53935" }} title="Delete summary">
               ×
@@ -232,9 +286,33 @@ function SummaryCard({
       {/* Summary text */}
       {expanded && (
         <>
-          <p style={{ margin: "0 0 8px", fontSize: 13, color: "#333", lineHeight: 1.5 }}>
-            {summary.text}
-          </p>
+          {editing ? (
+            <div style={{ marginBottom: 8 }}>
+              <textarea
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                autoFocus
+                rows={4}
+                style={{
+                  width: "100%", boxSizing: "border-box", padding: 8, fontSize: 13,
+                  fontFamily: "inherit", lineHeight: 1.5, borderRadius: 6, border: "1px solid #ddd",
+                  resize: "vertical",
+                }}
+              />
+              <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
+                <button onClick={saveEdit} style={{ ...smallInlineBtn, background: "#0088cc", color: "#fff", borderColor: "#0088cc" }}>
+                  Save
+                </button>
+                <button onClick={() => setEditing(false)} style={smallInlineBtn}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p style={{ margin: "0 0 8px", fontSize: 13, color: "#333", lineHeight: 1.5 }}>
+              {summary.text}
+            </p>
+          )}
 
           {/* Action items */}
           {summary.actionItems.length > 0 && (
@@ -303,4 +381,8 @@ const cardStyle: React.CSSProperties = {
 const iconBtn: React.CSSProperties = {
   background: "none", border: "none", cursor: "pointer",
   fontSize: 14, color: "#aaa", padding: "0 3px", lineHeight: 1,
+};
+const smallInlineBtn: React.CSSProperties = {
+  padding: "4px 10px", background: "#fff", color: "#444",
+  border: "1px solid #ddd", borderRadius: 5, fontSize: 12, cursor: "pointer",
 };

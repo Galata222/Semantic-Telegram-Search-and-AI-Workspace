@@ -5,12 +5,16 @@ import type {
 import type { IPlatformAdapter } from "../interfaces/PlatformAdapter.js";
 import type { IStorageService } from "../interfaces/StorageService.js";
 import type { Workspace } from "../models/Workspace.js";
+import { cosineSimilarity } from "./similarity.js";
 import { fastHash } from "@telegram-search/shared";
 
 const WS_LIST_KEY = "workspaces:list";
 const wsKey = (id: string) => `workspace:${id}`;
+// A suggestion below this similarity isn't worth surfacing — cosine scores in
+// the 0.2-0.3 range are typical noise between unrelated short messages.
+const SUGGESTION_MIN_SCORE = 0.35;
 
-/** Phase 2 — manual workspace CRUD, no AI clustering yet */
+/** Phase 2 — manual workspace CRUD. Suggestions are similarity-based (embeddings), not clustering. */
 export class WorkspaceService implements IWorkspaceService {
   constructor(
     private readonly adapter: IPlatformAdapter,
@@ -102,10 +106,64 @@ export class WorkspaceService implements IWorkspaceService {
   }
 
   async mergeWorkspaces(sourceId: string, targetId: string): Promise<Workspace> {
-    const target = await this.getWorkspace(targetId);
+    if (sourceId === targetId) throw new Error("Cannot merge a workspace into itself");
+    const [source, target] = await Promise.all([
+      this.getWorkspace(sourceId),
+      this.getWorkspace(targetId),
+    ]);
+    if (!source) throw new Error(`Source workspace ${sourceId} not found`);
     if (!target) throw new Error(`Target workspace ${targetId} not found`);
+
+    // Re-point every message's workspace membership from source to target.
+    const messages = await this.storage.getMessagesByWorkspaceId(sourceId);
+    await Promise.all(
+      messages.map((m) => {
+        const nextIds = new Set(m.workspaceIds.filter((id) => id !== sourceId));
+        nextIds.add(targetId);
+        return this.storage.updateMessageWorkspaces(m.id, Array.from(nextIds));
+      })
+    );
+
+    // Carry over pins (dedup — a message pinned in both keeps a single entry).
+    const mergedPins = Array.from(new Set([...target.pinnedMessageIds, ...source.pinnedMessageIds]));
+    const updatedTarget: Workspace = { ...target, pinnedMessageIds: mergedPins, updatedAt: Date.now() };
+    await this.adapter.storage.set(wsKey(targetId), updatedTarget);
+
     await this.deleteWorkspace(sourceId);
-    return target;
+    return updatedTarget;
+  }
+
+  /**
+   * Suggest existing workspaces this message likely belongs in, ranked by how
+   * similar its embedding is to messages already assigned to each workspace.
+   * Purely similarity-based (reuses embeddings already computed for search) —
+   * not clustering, and never creates or modifies anything on its own.
+   */
+  async suggestWorkspacesForMessage(
+    messageId: string,
+    limit = 3,
+  ): Promise<{ workspace: Workspace; score: number }[]> {
+    const target = await this.storage.getMessage(messageId);
+    if (!target?.embedding?.length) return [];
+
+    const workspaces = await this.listWorkspaces();
+    const scored: { workspace: Workspace; score: number }[] = [];
+
+    for (const ws of workspaces) {
+      if (target.workspaceIds.includes(ws.id)) continue;
+
+      const members = await this.storage.getMessagesByWorkspaceId(ws.id);
+      let best = 0;
+      for (const m of members) {
+        if (m.id === messageId || !m.embedding?.length) continue;
+        const score = cosineSimilarity(target.embedding, m.embedding);
+        if (score > best) best = score;
+      }
+
+      if (best >= SUGGESTION_MIN_SCORE) scored.push({ workspace: ws, score: best });
+    }
+
+    return scored.sort((a, b) => b.score - a.score).slice(0, limit);
   }
 
   private async _getList(): Promise<string[]> {

@@ -1,6 +1,7 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useImport } from "../hooks/useImport.js";
 import { useExport } from "../hooks/useExport.js";
+import type { ImportProgress } from "@telegram-search/core";
 
 export function ImportPanel(): JSX.Element {
   return (
@@ -68,6 +69,7 @@ function ImportSection(): JSX.Element {
             ✓ Import complete — {progress.added} messages added, {progress.skipped} already indexed
             {progress.errors > 0 && `, ${progress.errors} errors`}
           </p>
+          {progress.errorDetails.length > 0 && <ImportErrorDetails progress={progress} />}
           <button onClick={reset} style={secondaryBtn}>Import another file</button>
         </div>
       )}
@@ -77,6 +79,31 @@ function ImportSection(): JSX.Element {
           <p style={{ ...infoStyle, color: "#c62828" }}>✗ {error}</p>
           <button onClick={reset} style={secondaryBtn}>Try again</button>
         </div>
+      )}
+    </div>
+  );
+}
+
+function ImportErrorDetails({ progress }: { progress: ImportProgress }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const shown = progress.errorDetails.length < progress.errors
+    ? `${progress.errorDetails.length} of ${progress.errors}`
+    : `${progress.errorDetails.length}`;
+
+  return (
+    <div style={{ marginTop: 6 }}>
+      <button onClick={() => setOpen((v) => !v)} style={{ ...linkBtn }}>
+        {open ? "Hide" : "View"} error details ({shown})
+      </button>
+      {open && (
+        <ul style={errorListStyle}>
+          {progress.errorDetails.map((d, i) => (
+            <li key={i} style={errorItemStyle}>
+              <span style={{ color: "#888" }}>chat {d.chatId}, message {d.messageId}:</span>{" "}
+              {d.reason}
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );
@@ -179,4 +206,20 @@ const secondaryBtn: React.CSSProperties = {
 const successCardStyle: React.CSSProperties = {
   background: "#f0faf0", border: "1px solid #c8e6c9",
   borderRadius: 8, padding: "10px 14px",
+};
+
+const linkBtn: React.CSSProperties = {
+  background: "none", border: "none", padding: 0,
+  color: "#0088cc", fontSize: 12, cursor: "pointer", textDecoration: "underline",
+};
+
+const errorListStyle: React.CSSProperties = {
+  listStyle: "none", margin: "6px 0 0", padding: 0,
+  maxHeight: 160, overflowY: "auto",
+  display: "flex", flexDirection: "column", gap: 3,
+};
+
+const errorItemStyle: React.CSSProperties = {
+  fontSize: 11, color: "#c62828", lineHeight: 1.4,
+  background: "#fff5f5", border: "1px solid #ffe0e0", borderRadius: 4, padding: "4px 6px",
 };

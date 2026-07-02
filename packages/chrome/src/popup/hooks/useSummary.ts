@@ -13,6 +13,8 @@ export function useSummary(): {
   save: (summary: Summary) => Promise<void>;
   discard: () => void;
   remove: (id: string) => Promise<void>;
+  regenerate: (summary: Summary) => Promise<void>;
+  editSummary: (id: string, text: string) => Promise<void>;
 } {
   const [saved, setSaved] = useState<Summary[]>([]);
   const [generateState, setGenerateState] = useState<GenerateState>("idle");
@@ -98,5 +100,43 @@ export function useSummary(): {
     }
   }, []);
 
-  return { saved, generateState, preview, error, generateChat, generateWorkspace, save, discard, remove };
+  /** Re-run generation from the same source + hint, replacing the saved summary in place. */
+  const regenerate = useCallback(async (summary: Summary) => {
+    try {
+      const msgType = summary.chatId ? "SUMMARIZE_CHAT" : "SUMMARIZE_WORKSPACE";
+      const payload = summary.chatId
+        ? { chatId: summary.chatId, ...(summary.hint && { hint: summary.hint }) }
+        : { workspaceId: summary.workspaceId, ...(summary.hint && { hint: summary.hint }) };
+
+      const res: { ok: boolean; result: Summary; error?: string } = await chrome.runtime.sendMessage({
+        type: msgType,
+        payload,
+      });
+      if (!res.ok) throw new Error(res.error ?? "Failed to regenerate summary");
+
+      const updated: Summary = { ...res.result, id: summary.id };
+      await chrome.runtime.sendMessage({ type: "SAVE_SUMMARY", payload: { summary: updated } });
+      setSaved((prev) => prev.map((s) => (s.id === summary.id ? updated : s)));
+    } catch (err) {
+      console.error("Failed to regenerate summary:", err);
+    }
+  }, []);
+
+  const editSummary = useCallback(async (id: string, text: string) => {
+    setSaved((prev) => {
+      const existing = prev.find((s) => s.id === id);
+      if (!existing) return prev;
+      const updated: Summary = { ...existing, text, edited: true };
+      void chrome.runtime
+        .sendMessage({ type: "SAVE_SUMMARY", payload: { summary: updated } })
+        .catch((err: unknown) => console.error("Failed to save edited summary:", err));
+      return prev.map((s) => (s.id === id ? updated : s));
+    });
+  }, []);
+
+  return {
+    saved, generateState, preview, error,
+    generateChat, generateWorkspace, save, discard, remove,
+    regenerate, editSummary,
+  };
 }

@@ -13,6 +13,29 @@ interface Props {
 export function WorkspacePicker({ messageId, assignedIds, workspaces, onClose, onAssigned }: Props): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const [suggested, setSuggested] = useState<Map<string, number>>(new Map());
+
+  // Similarity-based suggestions (from message embeddings) — purely advisory,
+  // never auto-applied. Silently absent if the message has no embedding yet.
+  useEffect(() => {
+    let cancelled = false;
+    chrome.runtime
+      .sendMessage({ type: "SUGGEST_WORKSPACES", payload: { messageId } })
+      .then((res: unknown) => {
+        if (cancelled) return;
+        const r = res as { ok: boolean; result?: { workspace: Workspace; score: number }[] };
+        if (r.ok && r.result) {
+          setSuggested(new Map(r.result.map((s) => [s.workspace.id, s.score])));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [messageId]);
+
+  const orderedWorkspaces = [...workspaces].sort((a, b) => {
+    const scoreDiff = (suggested.get(b.id) ?? -1) - (suggested.get(a.id) ?? -1);
+    return scoreDiff !== 0 ? scoreDiff : 0;
+  });
 
   // Close on outside click
   useEffect(() => {
@@ -61,9 +84,10 @@ export function WorkspacePicker({ messageId, assignedIds, workspaces, onClose, o
         </p>
       ) : (
         <ul style={{ listStyle: "none", margin: 0, padding: "4px 0" }}>
-          {workspaces.map((ws) => {
+          {orderedWorkspaces.map((ws) => {
             const checked = assignedIds.includes(ws.id);
             const loading = pending === ws.id;
+            const isSuggested = suggested.has(ws.id);
             return (
               <li key={ws.id}>
                 <label
@@ -73,11 +97,11 @@ export function WorkspacePicker({ messageId, assignedIds, workspaces, onClose, o
                     gap: 8,
                     padding: "6px 12px",
                     cursor: loading ? "wait" : "pointer",
-                    background: "transparent",
+                    background: isSuggested ? "#fff9ec" : "transparent",
                     transition: "background 0.1s",
                   }}
                   onMouseEnter={(e) => { (e.currentTarget as HTMLLabelElement).style.background = "#f0f8ff"; }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLLabelElement).style.background = "transparent"; }}
+                  onMouseLeave={(e) => { (e.currentTarget as HTMLLabelElement).style.background = isSuggested ? "#fff9ec" : "transparent"; }}
                 >
                   <input
                     type="checkbox"
@@ -87,6 +111,11 @@ export function WorkspacePicker({ messageId, assignedIds, workspaces, onClose, o
                     style={{ width: 13, height: 13, cursor: "pointer", flexShrink: 0 }}
                   />
                   <span style={{ fontSize: 12, color: "#222", flex: 1 }}>{ws.name}</span>
+                  {isSuggested && (
+                    <span style={{ fontSize: 11, color: "#e67e00" }} title="Suggested — similar to messages already in this workspace">
+                      ✨
+                    </span>
+                  )}
                   <span style={{
                     fontSize: 10, color: "#999", background: "#f0f0f0",
                     padding: "1px 5px", borderRadius: 3,

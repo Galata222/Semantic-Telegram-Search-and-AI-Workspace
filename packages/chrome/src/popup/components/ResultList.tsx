@@ -100,29 +100,8 @@ export function ResultList({ results, isLoading }: Props): JSX.Element {
 function ResultCard({ result: r, workspaces }: { result: SearchResult; workspaces: Workspace[] }): JSX.Element {
   const [hovered, setHovered] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [isOpening, setIsOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [assignedIds, setAssignedIds] = useState<string[]>(r.message.workspaceIds);
-
-  const openInTelegram = () => {
-    if (isOpening) return;
-    setIsOpening(true);
-    setOpenError(null);
-
-    void chrome.runtime
-      .sendMessage({
-        type: "OPEN_IN_TELEGRAM",
-        payload: { chatId: r.message.chatId, timestamp: r.message.timestamp, chatName: r.message.chatName },
-      })
-      .then((res: unknown) => {
-        const response = res as { ok?: boolean; error?: string };
-        if (!response?.ok) throw new Error(response?.error ?? "Telegram could not be opened");
-      })
-      .catch((err: unknown) => {
-        setOpenError(err instanceof Error ? err.message : String(err));
-      })
-      .finally(() => setIsOpening(false));
-  };
 
   const formattedTime = new Date(r.message.timestamp).toLocaleTimeString(undefined, {
     hour: "2-digit", minute: "2-digit",
@@ -139,85 +118,223 @@ function ResultCard({ result: r, workspaces }: { result: SearchResult; workspace
 
   const chatName = r.message.chatName || "Unknown";
   const preview = r.snippet ?? r.message.text.slice(0, 160);
+  const assignedWorkspaces = workspaces.filter((ws) => assignedIds.includes(ws.id));
 
   return (
-    <li
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        display: "flex",
-        gap: 10,
-        padding: "9px 3%",
-        background: hovered ? "#F4F8FB" : "#fff",
-        cursor: "pointer",
-        transition: "background 0.1s",
-        borderBottom: "1px solid #F0F2F5",
-        position: "relative",
-      }}
-      onClick={openInTelegram}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openInTelegram(); }
-      }}
-      aria-label={`Open ${chatName} in Telegram`}
-    >
-      <Avatar name={chatName} />
+    <>
+      <li
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        style={{
+          display: "flex",
+          gap: 10,
+          padding: "9px 3%",
+          background: hovered ? "#F4F8FB" : "#fff",
+          cursor: "pointer",
+          transition: "background 0.1s",
+          borderBottom: "1px solid #F0F2F5",
+          position: "relative",
+        }}
+        onClick={() => setDetailsOpen(true)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetailsOpen(true); }
+        }}
+        aria-label={`View details for ${chatName}`}
+      >
+        <Avatar name={chatName} />
 
-      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center" }}>
-        {/* Top row: chat name + time */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 2 }}>
-          <span style={{
-            fontSize: 15,
-            fontWeight: 600,
-            color: "#000",
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+          {/* Top row: chat name + time */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 2 }}>
+            <span style={{
+              fontSize: 15,
+              fontWeight: 600,
+              color: "#000",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              flex: 1,
+              minWidth: 0,
+            }}>
+              {chatName}
+            </span>
+            <span style={{ fontSize: 13, color: "#9AA1A9", flexShrink: 0, marginLeft: 8 }}>
+              {timeLabel}
+            </span>
+          </div>
+
+          {/* Sender name */}
+          {r.message.senderName && (
+            <span style={{
+              fontSize: 13.5,
+              color: "#2AABEE",
+              fontWeight: 500,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              marginBottom: 1,
+            }}>
+              {r.message.senderName}
+            </span>
+          )}
+
+          {/* Message preview */}
+          <p style={{
+            margin: 0,
+            fontSize: 14,
+            color: "#707579",
+            lineHeight: 1.4,
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
             overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            flex: 1,
-            minWidth: 0,
           }}>
-            {chatName}
-          </span>
-          <span style={{ fontSize: 13, color: "#9AA1A9", flexShrink: 0, marginLeft: 8 }}>
-            {timeLabel}
-          </span>
+            {preview}
+          </p>
+
+          {/* Bottom row: badges + workspace button */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 5 }}>
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+              <ModeBadge mode={r.mode} />
+              {r.message.type !== "text" && <TypeBadge type={r.message.type} />}
+              {r.message.attachments.length > 0 && (
+                <span style={tgBadge("#F1F3F5", "#707579")}>
+                  {r.message.attachments.length} file{r.message.attachments.length > 1 ? "s" : ""}
+                </span>
+              )}
+              {r.message.links.length > 0 && (
+                <span style={tgBadge("#F1F3F5", "#707579")}>
+                  {r.message.links.length} link{r.message.links.length > 1 ? "s" : ""}
+                </span>
+              )}
+              {assignedIds.length > 0 && (
+                <span style={tgBadge("#E8F4FB", "#2AABEE")}>
+                  {assignedIds.length} space{assignedIds.length > 1 ? "s" : ""}
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <div style={{ position: "relative" }}>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setPickerOpen((o) => !o); }}
+                  title="Save to workspace"
+                  style={{
+                    background: pickerOpen ? "#E8F4FB" : "none",
+                    border: `1px solid ${pickerOpen ? "#2AABEE" : "#E0E3E7"}`,
+                    borderRadius: 6,
+                    padding: "2px 7px",
+                    fontSize: 12,
+                    color: pickerOpen ? "#2AABEE" : "#9AA1A9",
+                    cursor: "pointer",
+                    transition: "all 0.15s",
+                  }}
+                >
+                  🏷
+                </button>
+                {pickerOpen && (
+                  <WorkspacePicker
+                    messageId={r.message.id}
+                    assignedIds={assignedIds}
+                    workspaces={workspaces}
+                    onClose={() => setPickerOpen(false)}
+                    onAssigned={(wsId, nowAssigned) => {
+                      setAssignedIds((prev) =>
+                        nowAssigned ? [...prev, wsId] : prev.filter((id) => id !== wsId)
+                      );
+                    }}
+                  />
+                )}
+              </div>
+
+              {hovered && (
+                <span style={{ fontSize: 12, color: "#2AABEE", fontWeight: 500 }}>
+                  Details →
+                </span>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Sender name */}
-        {r.message.senderName && (
-          <span style={{
-            fontSize: 13.5,
-            color: "#2AABEE",
-            fontWeight: 500,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            marginBottom: 1,
-          }}>
-            {r.message.senderName}
-          </span>
-        )}
+      </li>
 
-        {/* Message preview */}
-        <p style={{
-          margin: 0,
-          fontSize: 14,
-          color: "#707579",
-          lineHeight: 1.4,
-          display: "-webkit-box",
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: "vertical",
-          overflow: "hidden",
-        }}>
-          {preview}
-        </p>
+      {detailsOpen && (
+        <ResultDetailsModal
+          result={r}
+          assignedWorkspaces={assignedWorkspaces}
+          onClose={() => setDetailsOpen(false)}
+        />
+      )}
+    </>
+  );
+}
 
-        {/* Bottom row: badges + workspace button */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 5 }}>
-          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+function ResultDetailsModal({
+  result: r,
+  assignedWorkspaces,
+  onClose,
+}: {
+  result: SearchResult;
+  assignedWorkspaces: Workspace[];
+  onClose: () => void;
+}): JSX.Element {
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [onClose]);
+
+  const chatName = r.message.chatName || "Unknown";
+  const fullDate = new Date(r.message.timestamp).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const workspaceLabel = assignedWorkspaces.length > 0
+    ? assignedWorkspaces.map((ws) => ws.name).join(", ")
+    : "None";
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Details for ${chatName}`}
+      style={modalOverlayStyle}
+      onMouseDown={onClose}
+    >
+      <section
+        style={modalPanelStyle}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <header style={modalHeaderStyle}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <Avatar name={chatName} />
+            <div style={{ minWidth: 0 }}>
+              <h2 style={{ margin: 0, fontSize: 18, lineHeight: 1.2, color: "#111", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {chatName}
+              </h2>
+              <p style={{ margin: "3px 0 0", fontSize: 12, color: "#8A939B", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {fullDate}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close details"
+            style={iconButtonStyle}
+          >
+            ×
+          </button>
+        </header>
+
+        <div style={modalBodyStyle}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <ModeBadge mode={r.mode} />
-            {r.message.type !== "text" && <TypeBadge type={r.message.type} />}
+            <TypeBadge type={r.message.type} />
             {r.message.attachments.length > 0 && (
               <span style={tgBadge("#F1F3F5", "#707579")}>
                 {r.message.attachments.length} file{r.message.attachments.length > 1 ? "s" : ""}
@@ -228,64 +345,87 @@ function ResultCard({ result: r, workspaces }: { result: SearchResult; workspace
                 {r.message.links.length} link{r.message.links.length > 1 ? "s" : ""}
               </span>
             )}
-            {assignedIds.length > 0 && (
-              <span style={tgBadge("#E8F4FB", "#2AABEE")}>
-                {assignedIds.length} space{assignedIds.length > 1 ? "s" : ""}
-              </span>
-            )}
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
-            <div style={{ position: "relative" }}>
-              <button
-                onClick={(e) => { e.stopPropagation(); setPickerOpen((o) => !o); }}
-                title="Save to workspace"
-                style={{
-                  background: pickerOpen ? "#E8F4FB" : "none",
-                  border: `1px solid ${pickerOpen ? "#2AABEE" : "#E0E3E7"}`,
-                  borderRadius: 6,
-                  padding: "2px 7px",
-                  fontSize: 12,
-                  color: pickerOpen ? "#2AABEE" : "#9AA1A9",
-                  cursor: "pointer",
-                  transition: "all 0.15s",
-                }}
-              >
-                🏷
-              </button>
-              {pickerOpen && (
-                <WorkspacePicker
-                  messageId={r.message.id}
-                  assignedIds={assignedIds}
-                  workspaces={workspaces}
-                  onClose={() => setPickerOpen(false)}
-                  onAssigned={(wsId, nowAssigned) => {
-                    setAssignedIds((prev) =>
-                      nowAssigned ? [...prev, wsId] : prev.filter((id) => id !== wsId)
-                    );
-                  }}
-                />
-              )}
+          <div style={detailGridStyle}>
+            <DetailItem label="Sender" value={r.message.senderName || "Unknown"} />
+            <DetailItem label="Chat ID" value={r.message.chatId} mono />
+            <DetailItem label="Message ID" value={r.message.id} mono />
+            <DetailItem label="Spaces" value={workspaceLabel} />
+            <DetailItem label="Score" value={r.score.toFixed(3)} />
+          </div>
+
+          <section>
+            <h3 style={sectionTitleStyle}>Message</h3>
+            <div style={messageTextStyle}>
+              {r.message.text || "(No message text)"}
             </div>
+          </section>
 
-            {hovered && (
-              <span style={{ fontSize: 12, color: "#2AABEE", fontWeight: 500 }}>
-                {isOpening ? "Opening…" : "Open →"}
-              </span>
-            )}
-          </div>
+          {r.message.attachments.length > 0 && (
+            <section>
+              <h3 style={sectionTitleStyle}>Files</h3>
+              <ul style={plainListStyle}>
+                {r.message.attachments.map((file, index) => (
+                  <li key={`${file.name}-${index}`} style={listItemStyle}>
+                    <span style={{ fontWeight: 600, color: "#222" }}>{file.name}</span>
+                    <span style={{ color: "#8A939B" }}>
+                      {file.mimeType}{file.sizeBytes ? ` · ${formatBytes(file.sizeBytes)}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {r.message.links.length > 0 && (
+            <section>
+              <h3 style={sectionTitleStyle}>Links</h3>
+              <ul style={plainListStyle}>
+                {r.message.links.map((link) => (
+                  <li key={link} style={listItemStyle}>
+                    <a href={link} target="_blank" rel="noreferrer" style={linkStyle}>
+                      {link}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
         </div>
+
+        <footer style={modalFooterStyle}>
+          <button
+            type="button"
+            onClick={onClose}
+            style={secondaryButtonStyle}
+          >
+            Close
+          </button>
+        </footer>
+      </section>
+    </div>
+  );
+}
+
+function DetailItem({ label, value, mono = false }: { label: string; value: string; mono?: boolean }): JSX.Element {
+  return (
+    <div style={{ minWidth: 0 }}>
+      <div style={{ fontSize: 11, color: "#9AA1A9", fontWeight: 700, textTransform: "uppercase", marginBottom: 3 }}>
+        {label}
       </div>
-
-      {openError && (
-        <div style={{
-          position: "absolute", bottom: 6, left: 68, right: 14,
-          fontSize: 11, color: "#c62828",
-        }}>
-          {openError}
-        </div>
-      )}
-    </li>
+      <div style={{
+        fontSize: 13,
+        color: "#222",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+        fontFamily: mono ? "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" : undefined,
+      }}>
+        {value}
+      </div>
+    </div>
   );
 }
 
@@ -317,3 +457,148 @@ function tgBadge(bg: string, fg: string): React.CSSProperties {
     color: fg,
   };
 }
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unitIndex]}`;
+}
+
+const modalOverlayStyle: React.CSSProperties = {
+  position: "fixed",
+  inset: 0,
+  zIndex: 1000,
+  background: "rgba(15, 23, 42, 0.34)",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  padding: 12,
+};
+
+const modalPanelStyle: React.CSSProperties = {
+  width: "min(92vw, 640px)",
+  maxHeight: "calc(100vh - 24px)",
+  background: "#fff",
+  border: "1px solid #DDE4EA",
+  borderRadius: 8,
+  boxShadow: "0 12px 36px rgba(0,0,0,0.22)",
+  display: "flex",
+  flexDirection: "column",
+  overflow: "hidden",
+};
+
+const modalHeaderStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "space-between",
+  gap: 12,
+  padding: "14px 16px",
+  borderBottom: "1px solid #EEF1F4",
+  flexShrink: 0,
+};
+
+const modalBodyStyle: React.CSSProperties = {
+  padding: 16,
+  overflow: "auto",
+  display: "flex",
+  flexDirection: "column",
+  gap: 14,
+};
+
+const modalFooterStyle: React.CSSProperties = {
+  display: "flex",
+  justifyContent: "flex-end",
+  gap: 8,
+  padding: "12px 16px",
+  borderTop: "1px solid #EEF1F4",
+  flexShrink: 0,
+};
+
+const iconButtonStyle: React.CSSProperties = {
+  width: 32,
+  height: 32,
+  borderRadius: 6,
+  border: "1px solid #DDE4EA",
+  background: "#fff",
+  color: "#6F7A83",
+  fontSize: 22,
+  lineHeight: 1,
+  cursor: "pointer",
+  flexShrink: 0,
+};
+
+const detailGridStyle: React.CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gap: "10px 14px",
+  padding: 12,
+  background: "#F8FAFC",
+  border: "1px solid #EEF1F4",
+  borderRadius: 8,
+};
+
+const sectionTitleStyle: React.CSSProperties = {
+  margin: "0 0 6px",
+  fontSize: 12,
+  color: "#6F7A83",
+  fontWeight: 700,
+  textTransform: "uppercase",
+};
+
+const messageTextStyle: React.CSSProperties = {
+  margin: 0,
+  padding: 12,
+  background: "#F8FAFC",
+  border: "1px solid #EEF1F4",
+  borderRadius: 8,
+  color: "#202124",
+  fontSize: 14,
+  lineHeight: 1.5,
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
+};
+
+const plainListStyle: React.CSSProperties = {
+  listStyle: "none",
+  padding: 0,
+  margin: 0,
+  display: "flex",
+  flexDirection: "column",
+  gap: 6,
+};
+
+const listItemStyle: React.CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 2,
+  padding: "8px 10px",
+  background: "#F8FAFC",
+  border: "1px solid #EEF1F4",
+  borderRadius: 6,
+  fontSize: 13,
+  minWidth: 0,
+  overflowWrap: "anywhere",
+};
+
+const linkStyle: React.CSSProperties = {
+  color: "#168AC4",
+  textDecoration: "none",
+  overflowWrap: "anywhere",
+};
+
+const secondaryButtonStyle: React.CSSProperties = {
+  border: "1px solid #DDE4EA",
+  background: "#fff",
+  color: "#44515C",
+  borderRadius: 6,
+  padding: "8px 12px",
+  fontSize: 13,
+  fontWeight: 600,
+  cursor: "pointer",
+};

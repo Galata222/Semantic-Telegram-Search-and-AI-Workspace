@@ -20,4 +20,10 @@ export interface IWorkspaceService {
   unpinItem(workspaceId: string, messageId: string): Promise<void>;
 
   mergeWorkspaces(sourceId: string, targetId: string): Promise<Workspace>;
+
+  /** Similarity-based (embeddings) suggestions — not clustering, purely advisory. */
+  suggestWorkspacesForMessage(
+    messageId: string,
+    limit?: number,
+  ): Promise<{ workspace: Workspace; score: number }[]>;
 }

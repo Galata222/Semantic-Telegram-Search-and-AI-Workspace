@@ -20,6 +20,9 @@ export type ExtensionMessage =
   | { type: "REMOVE_FROM_WORKSPACE"; payload: { workspaceId: string; messageId: string } }
   | { type: "PIN_ITEM"; payload: { workspaceId: string; messageId: string } }
   | { type: "UNPIN_ITEM"; payload: { workspaceId: string; messageId: string } }
+  | { type: "MERGE_WORKSPACES"; payload: { sourceId: string; targetId: string } }
+  | { type: "GET_WORKSPACE_MESSAGES"; payload: { workspaceId: string } }
+  | { type: "SUGGEST_WORKSPACES"; payload: { messageId: string } }
   | { type: "IMPORT_EXPORT"; payload: { jsonData: string } }
   | { type: "IMPORT_PROGRESS_SUBSCRIBE" }
   | { type: "GET_STATS" }
@@ -30,7 +33,6 @@ export type ExtensionMessage =
   | { type: "CLEAR_ALL_DATA" }
   | { type: "GET_SETTINGS" }
   | { type: "UPDATE_SETTINGS"; payload: Partial<Settings> }
-  | { type: "OPEN_IN_TELEGRAM"; payload: { chatId: string; timestamp: number; chatName?: string } }
   | { type: "EXPORT_INDEX" }
   | { type: "SUMMARIZE_CHAT"; payload: { chatId: string; hint?: string } }
   | { type: "SUMMARIZE_WORKSPACE"; payload: { workspaceId: string; hint?: string } }

@@ -1,5 +1,7 @@
 import { createLogger } from "@telegram-search/shared";
 import { initHandlers } from "./handlers.js";
+import { getContainer } from "../services/container.js";
+import { getSettings } from "../storage/settings-store.js";
 
 const log = createLogger("sw");
 
@@ -13,10 +15,28 @@ chrome.runtime.onInstalled.addListener((details) => {
     .catch(() => {});
 });
 
+// Periodically move messages older than the user's retention window to cold
+// storage. Re-created on every SW activation — harmless no-op if it already
+// exists with the same schedule.
+const RETENTION_ALARM = "tgs-retention";
+void chrome.alarms.create(RETENTION_ALARM, { periodInMinutes: 360 });
+
+async function runRetentionCheck(): Promise<void> {
+  const settings = await getSettings();
+  if (settings.retentionDays <= 0) return; // 0 = keep forever, enforce nothing
+  const olderThanMs = settings.retentionDays * 24 * 60 * 60 * 1000;
+  const archived = await getContainer().store.archiveOldMessages(olderThanMs);
+  if (archived > 0) log.info(`Retention: archived ${archived} messages to cold storage`);
+}
+
 // Keep the SW alive while an import is in progress by holding an alarm.
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "keepalive") {
     log.debug("Keepalive tick");
+    return;
+  }
+  if (alarm.name === RETENTION_ALARM) {
+    void runRetentionCheck().catch((err: unknown) => log.error("Retention check failed:", err));
   }
 });
 

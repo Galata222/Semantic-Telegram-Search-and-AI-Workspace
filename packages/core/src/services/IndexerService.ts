@@ -2,6 +2,7 @@ import type { IIndexerService, IndexStats } from "../interfaces/IndexerService.j
 import type { IStorageService } from "../interfaces/StorageService.js";
 import type { IEmbeddingQueue } from "../interfaces/EmbeddingQueue.js";
 import type { Message } from "../models/Message.js";
+import { categorizeFile, type IndexedFile } from "../models/IndexedFile.js";
 import { stableMessageId, IndexingError } from "@telegram-search/shared";
 
 const STOP_WORDS = new Set([
@@ -39,6 +40,7 @@ export class IndexerService implements IIndexerService {
     const tokens = raw.tokens?.length ? raw.tokens : tokenize(raw.text);
     const message: Message = { ...raw, id, tokens };
     await this.storage.putMessage(message);
+    await this.indexFiles(message);
 
     if (message.text.length > 0) {
       await this.embeddingQueue.enqueue({
@@ -49,6 +51,43 @@ export class IndexerService implements IIndexerService {
     }
 
     return true;
+  }
+
+  /** Materialise a message's attachments and links as independently retrievable IndexedFile rows. */
+  private async indexFiles(message: Message): Promise<void> {
+    const files: IndexedFile[] = message.attachments.map((att, i) => ({
+      id: `${message.id}:file:${i}`,
+      messageId: message.id,
+      chatId: message.chatId,
+      chatName: message.chatName,
+      name: att.name,
+      category: categorizeFile(att.mimeType, att.name),
+      mimeType: att.mimeType,
+      ...(att.sizeBytes !== undefined && { sizeBytes: att.sizeBytes }),
+      timestamp: message.timestamp,
+      ...(message.senderName !== undefined && { senderName: message.senderName }),
+      workspaceIds: [],
+    }));
+
+    message.links.forEach((url, i) => {
+      files.push({
+        id: `${message.id}:link:${i}`,
+        messageId: message.id,
+        chatId: message.chatId,
+        chatName: message.chatName,
+        name: url,
+        category: "link",
+        mimeType: "text/uri-list",
+        timestamp: message.timestamp,
+        ...(message.senderName !== undefined && { senderName: message.senderName }),
+        url,
+        workspaceIds: [],
+      });
+    });
+
+    for (const file of files) {
+      await this.storage.putFile(file);
+    }
   }
 
   async indexBatch(

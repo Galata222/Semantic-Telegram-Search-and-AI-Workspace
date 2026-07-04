@@ -1,10 +1,11 @@
 import { useSettings } from "../hooks/useSettings.js";
 import { useEmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
 import { DataManagement } from "./DataManagement.js";
+import { GoogleSyncPanel } from "./GoogleSyncPanel.js";
 import { AI_LEVELS } from "@telegram-search/shared";
 
 export function SettingsPanel(): JSX.Element {
-  const { settings, update } = useSettings();
+  const { settings, update, setSettings } = useSettings();
   const embedStatus = useEmbeddingStatus();
 
   if (!settings) {
@@ -83,10 +84,28 @@ export function SettingsPanel(): JSX.Element {
           onChange={(v) => void update({ cloudEnabled: v })}
         />
         {settings.cloudEnabled && (
-          <p style={{ fontSize: 11, color: "#e67e00", margin: "4px 0 0" }}>
-            When enabled, selected message text is sent to a cloud AI provider.
-          </p>
+          <>
+            <p style={{ fontSize: 11, color: "#e67e00", margin: "4px 0 0" }}>
+              When enabled, selected message text is sent to a cloud AI provider.
+            </p>
+            <TextInput
+              label="Anthropic API key"
+              description="Used only for AI-generated summaries. Stored locally, never synced."
+              value={settings.claudeApiKey}
+              placeholder="sk-ant-…"
+              onChange={(v) => void update({ claudeApiKey: v })}
+            />
+            {!settings.claudeApiKey.trim() && (
+              <p style={{ fontSize: 11, color: "#888", margin: "-4px 0 0" }}>
+                Without a key, summaries fall back to the local extractive summarizer.
+              </p>
+            )}
+          </>
         )}
+      </Section>
+
+      <Section title="Sync">
+        <GoogleSyncPanel settings={settings} onSettingsChange={setSettings} />
       </Section>
 
       <Section title="Data">
@@ -194,6 +213,34 @@ function NumberInput({
   );
 }
 
+function TextInput({
+  label,
+  description,
+  value,
+  placeholder,
+  onChange,
+}: {
+  label: string;
+  description?: string;
+  value: string;
+  placeholder?: string;
+  onChange: (v: string) => void;
+}): JSX.Element {
+  return (
+    <div>
+      <label style={labelStyle}>{label}</label>
+      {description && <div style={{ fontSize: 11, color: "#888", marginBottom: 4 }}>{description}</div>}
+      <input
+        type="password"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ width: "100%", padding: "5px 8px", borderRadius: 5, border: "1px solid #ddd", fontSize: 13, boxSizing: "border-box" }}
+      />
+    </div>
+  );
+}
+
 const labelStyle: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "#444" };
 
 // ── Embedding status card ─────────────────────────────────────────────────────
@@ -201,15 +248,16 @@ const labelStyle: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: 
 import type { EmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
 
 function EmbeddingStatusCard({ status }: { status: EmbeddingStatus }): JSX.Element {
-  const { activated, modelReady, modelLoading, loadError, pendingCount } = status;
+  const { activated, modelReady, modelLoading, loadError, device, pendingCount } = status;
 
   let bg = "#f0faf0";
   let border = "#c8e6c9";
   let icon = "✓";
   let headline = "Embedding model ready";
-  let detail = pendingCount > 0
+  const backendLabel = device === "webgpu" ? " · GPU-accelerated" : device === "wasm" ? " · CPU (WASM)" : "";
+  let detail = (pendingCount > 0
     ? `${pendingCount.toLocaleString()} messages queued for embedding`
-    : "All messages embedded";
+    : "All messages embedded") + backendLabel;
 
   if (!activated) {
     bg = "#f5f5f5"; border = "#e0e0e0"; icon = "⏳";

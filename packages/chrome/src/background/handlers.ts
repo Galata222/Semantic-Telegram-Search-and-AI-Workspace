@@ -2,9 +2,11 @@ import { registerHandler } from "./message-router.js";
 import { getContainer } from "../services/container.js";
 import { getSettings, updateSettings } from "../storage/settings-store.js";
 import { createLogger, AI_LEVELS } from "@telegram-search/shared";
-import type { SearchOptions, CreateWorkspaceInput, Summary } from "@telegram-search/core";
+import type { SearchOptions, CreateWorkspaceInput, Summary, Message, Workspace } from "@telegram-search/core";
 import type { ParsedMessage } from "../content-scripts/extractor/types.js";
 import type { Settings } from "../storage/settings-store.js";
+import * as googleAuth from "../services/googleAuth.js";
+import * as googleDrive from "../services/googleDrive.js";
 
 const SUMMARIES_KEY = "tgs:summaries";
 
@@ -21,6 +23,13 @@ const log = createLogger("handlers");
 
 export function initHandlers(): void {
   const c = getContainer();
+
+  // ── Device / battery ─────────────────────────────────────────────────────────
+
+  registerHandler("BATTERY_UPDATED", async () => {
+    await c.refreshDeviceProfile();
+    return { ok: true };
+  });
 
   // ── Indexing ───────────────────────────────────────────────────────────────
 
@@ -223,29 +232,32 @@ export function initHandlers(): void {
   // ── Export ─────────────────────────────────────────────────────────────────
 
   registerHandler("EXPORT_INDEX", async () => {
-    const [messages, workspaces, chatIds] = await Promise.all([
-      c.store.getAllMessages({ limit: 500_000 }),
-      c.workspace.listWorkspaces(),
-      c.store.getChatIds(),
-    ]);
+    return { json: await buildExportJson() };
+  });
 
-    // Drop embedding vectors and BM25 token bags — they are large and
-    // can be regenerated; the export stays human-readable and compact.
-    const exportedMessages = messages.map(({ embedding: _e, tokens: _t, ...rest }) => rest);
+  // ── Google account / Drive sync ─────────────────────────────────────────────
 
-    const payload = {
-      version: "1.0",
-      exportedAt: new Date().toISOString(),
-      stats: {
-        messageCount: messages.length,
-        workspaceCount: workspaces.length,
-        chatCount: chatIds.length,
-      },
-      messages: exportedMessages,
-      workspaces,
-    };
+  registerHandler("GOOGLE_SIGN_IN", async () => {
+    const account = await googleAuth.signIn();
+    return updateSettings({ googleAccount: account });
+  });
 
-    return { json: JSON.stringify(payload, null, 2) };
+  registerHandler("GOOGLE_SIGN_OUT", async () => {
+    await googleAuth.signOut();
+    return updateSettings({ googleAccount: null });
+  });
+
+  registerHandler("DRIVE_GET_BACKUP_INFO", async () => {
+    return googleDrive.getBackupInfo();
+  });
+
+  registerHandler("DRIVE_BACKUP_NOW", async () => {
+    return googleDrive.backupToDrive(await buildExportJson());
+  });
+
+  registerHandler("DRIVE_RESTORE", async () => {
+    const json = await googleDrive.restoreFromDrive();
+    return restoreFromExportJson(json);
   });
 
   // ── Settings ───────────────────────────────────────────────────────────────
@@ -276,6 +288,7 @@ export function initHandlers(): void {
       modelReady: c.embeddingProvider?.isReady ?? false,
       modelLoading: c.embeddingProvider?.isLoading ?? false,
       loadError: c.embeddingProvider?.loadError ?? null,
+      device: c.embeddingProvider?.device ?? null,
       pendingCount: await c.embeddingQueue.getPendingCount(),
     };
   });
@@ -293,4 +306,70 @@ async function backfillEmbeddings(): Promise<void> {
   for (const msg of pending) {
     await c.embeddingQueue.enqueue({ messageId: msg.id, text: msg.text, priority: "background" });
   }
+}
+
+interface ExportPayload {
+  version: string;
+  exportedAt: string;
+  stats: { messageCount: number; workspaceCount: number; chatCount: number };
+  messages: Omit<Message, "embedding" | "tokens">[];
+  workspaces: Workspace[];
+}
+
+/** Shared by the local file export and the Drive backup — same portable format either way. */
+async function buildExportJson(): Promise<string> {
+  const c = getContainer();
+  const [messages, workspaces, chatIds] = await Promise.all([
+    c.store.getAllMessages({ limit: 500_000 }),
+    c.workspace.listWorkspaces(),
+    c.store.getChatIds(),
+  ]);
+
+  // Drop embedding vectors and BM25 token bags — they are large and
+  // can be regenerated; the export stays human-readable and compact.
+  const exportedMessages = messages.map(({ embedding: _e, tokens: _t, ...rest }) => rest);
+
+  const payload: ExportPayload = {
+    version: "1.0",
+    exportedAt: new Date().toISOString(),
+    stats: {
+      messageCount: messages.length,
+      workspaceCount: workspaces.length,
+      chatCount: chatIds.length,
+    },
+    messages: exportedMessages,
+    workspaces,
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Restore a backup produced by buildExportJson(). Messages are re-indexed
+ * through IndexerService so ids are recomputed from content (stable-hash —
+ * naturally dedupes against what's already local) and BM25 tokens are
+ * regenerated. Workspaces are restored with their original id preserved so
+ * restored messages' workspaceIds still resolve.
+ */
+async function restoreFromExportJson(
+  json: string,
+): Promise<{ addedMessages: number; skippedMessages: number; workspaceCount: number }> {
+  const c = getContainer();
+  const parsed = JSON.parse(json) as Partial<ExportPayload>;
+  if (!Array.isArray(parsed.messages)) {
+    throw new Error("Backup is missing a messages array");
+  }
+
+  const toIndex = parsed.messages.map(({ id: _id, ...rest }) => rest);
+  const { added, skipped } = await c.indexer.indexBatch(toIndex);
+
+  for (const workspace of parsed.workspaces ?? []) {
+    await c.workspace.restoreWorkspace(workspace);
+  }
+
+  return {
+    addedMessages: added,
+    skippedMessages: skipped,
+    workspaceCount: parsed.workspaces?.length ?? 0,
+  };
 }

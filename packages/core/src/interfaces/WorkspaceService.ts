@@ -21,6 +21,9 @@ export interface IWorkspaceService {
 
   mergeWorkspaces(sourceId: string, targetId: string): Promise<Workspace>;
 
+  /** Re-store a previously-exported workspace verbatim, preserving its id so restored messages' workspaceIds still resolve. No-op on the id-list if already present. */
+  restoreWorkspace(workspace: Workspace): Promise<void>;
+
   /** Similarity-based (embeddings) suggestions — not clustering, purely advisory. */
   suggestWorkspacesForMessage(
     messageId: string,

@@ -12,6 +12,7 @@ const RETRY_DELAY_MS = 500;
 let _ready = false;
 let _loading = false;
 let _error: string | null = null;
+let _device: "webgpu" | "wasm" | null = null;
 let _port: chrome.runtime.Port | null = null;
 let _creatingOffscreen: Promise<void> | null = null;
 let _nextRequestId = 1;
@@ -29,6 +30,7 @@ interface OffscreenResponse {
   loading: boolean;
   vectors?: number[][];
   error?: string;
+  device?: "webgpu" | "wasm";
 }
 
 const _pending = new Map<
@@ -51,6 +53,7 @@ function updateState(response: OffscreenResponse): void {
   _ready = response.ready;
   _loading = response.loading;
   _error = response.error ?? null;
+  if (response.device) _device = response.device;
 }
 
 function rejectPending(error: Error): void {
@@ -213,6 +216,8 @@ export class TransformersEmbeddingProvider implements EmbeddingProvider {
   get isReady(): boolean { return _ready; }
   get isLoading(): boolean { return _loading; }
   get loadError(): string | null { return _error; }
+  /** Which ONNX execution provider the model actually loaded on, once known. */
+  get device(): "webgpu" | "wasm" | null { return _device; }
 
   async warmup(): Promise<void> {
     _loading = true;

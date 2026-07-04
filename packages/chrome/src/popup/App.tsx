@@ -11,6 +11,7 @@ import { OnboardingFlow } from "./components/OnboardingFlow.js";
 import { useSearch } from "./hooks/useSearch.js";
 import { useStats } from "./hooks/useStats.js";
 import type { Settings } from "../storage/settings-store.js";
+import { startBatteryReporting } from "../storage/battery-store.js";
 
 const CRIT_PCT = 90;
 
@@ -46,6 +47,10 @@ export function App(): JSX.Element {
   const showCritBanner = !bannerDismissed && storagePct !== null && storagePct >= CRIT_PCT;
 
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    startBatteryReporting();
+  }, []);
 
   useEffect(() => {
     chrome.runtime

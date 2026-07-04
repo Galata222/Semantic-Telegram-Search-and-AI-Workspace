@@ -8,8 +8,9 @@ import {
 } from "@telegram-search/core";
 import { HotStore } from "../storage/hot-store.js";
 import { chromeAdapter } from "../adapter/ChromeAdapter.js";
-import { LocalExtractiveProvider } from "./LocalExtractiveProvider.js";
+import { CompositeSummaryProvider } from "./CompositeSummaryProvider.js";
 import { TransformersEmbeddingProvider } from "./TransformersEmbeddingProvider.js";
+import { getDeviceProfile } from "./deviceCapability.js";
 import { getSettings } from "../storage/settings-store.js";
 import { createLogger } from "@telegram-search/shared";
 import { AI_LEVELS } from "@telegram-search/shared";
@@ -23,7 +24,7 @@ export class ServiceContainer {
   readonly search = new SearchService(this.store);
   readonly workspace = new WorkspaceService(chromeAdapter, this.store);
   readonly importer = new ImportService(this.indexer);
-  readonly summary = new SummaryService(this.store, new LocalExtractiveProvider());
+  readonly summary = new SummaryService(this.store, new CompositeSummaryProvider());
 
   // Set when Level 2+ is activated
   embeddingProvider: TransformersEmbeddingProvider | null = null;
@@ -33,6 +34,20 @@ export class ServiceContainer {
     // Re-activate embedding pipeline if Level 2+ was already configured
     // before this service-worker activation (SW can be killed and restarted)
     void this._autoActivate();
+    void this.refreshDeviceProfile();
+  }
+
+  /** Re-read device/battery signals and adapt embedding batch size accordingly. */
+  async refreshDeviceProfile(): Promise<void> {
+    try {
+      const profile = await getDeviceProfile();
+      this.embeddingQueue.setDeviceProfile(profile);
+      log.debug(
+        `Device profile: tier=${profile.tier} batchSize=${profile.batchSize} throttleBackground=${profile.throttleBackground}`,
+      );
+    } catch (err) {
+      log.warn("Failed to read device profile:", err);
+    }
   }
 
   /** Wire in the embedding provider and register the write-back callback. */

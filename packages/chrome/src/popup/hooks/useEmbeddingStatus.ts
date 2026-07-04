@@ -5,6 +5,7 @@ export interface EmbeddingStatus {
   modelReady: boolean;
   modelLoading: boolean;
   loadError: string | null;
+  device: "webgpu" | "wasm" | null;
   pendingCount: number;
 }
 
@@ -16,6 +17,7 @@ export function useEmbeddingStatus(): EmbeddingStatus {
     modelReady: false,
     modelLoading: false,
     loadError: null,
+    device: null,
     pendingCount: 0,
   });
 

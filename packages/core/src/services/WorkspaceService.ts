@@ -48,6 +48,14 @@ export class WorkspaceService implements IWorkspaceService {
     return updated;
   }
 
+  async restoreWorkspace(workspace: Workspace): Promise<void> {
+    await this.adapter.storage.set(wsKey(workspace.id), workspace);
+    const list = await this._getList();
+    if (!list.includes(workspace.id)) {
+      await this.adapter.storage.set(WS_LIST_KEY, [...list, workspace.id]);
+    }
+  }
+
   async deleteWorkspace(id: string): Promise<void> {
     await this.adapter.storage.remove(wsKey(id));
     const list = await this._getList();

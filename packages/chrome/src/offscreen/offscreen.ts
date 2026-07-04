@@ -8,16 +8,25 @@
  */
 
 // ── Static import so env is available immediately at module level ─────────────
-import { pipeline as createPipeline, env } from "@xenova/transformers";
+import { pipeline as createPipeline, env } from "@huggingface/transformers";
 
 // Disable threading and proxy workers.
 // Extension pages cannot use SharedArrayBuffer (requires COOP/COEP headers)
-// and Chrome MV3 CSP blocks blob: worker scripts.
-// These flags must be set BEFORE any InferenceSession is created.
+// and Chrome MV3 CSP blocks blob: worker scripts. Only applies to the WASM
+// backend — the WebGPU execution provider path below is unaffected.
 env.useBrowserCache = true;
 env.allowRemoteModels = true;
-env.backends.onnx.wasm.numThreads = 1;
-env.backends.onnx.wasm.proxy = false;
+if (env.backends.onnx.wasm) {
+  env.backends.onnx.wasm.numThreads = 1;
+  env.backends.onnx.wasm.proxy = false;
+  // onnxruntime-web defaults to fetching its .wasm/.mjs runtime files from a
+  // jsdelivr CDN, which our CSP (script-src 'self') blocks outright. The
+  // matching variant files are copied into dist/ort/ at build time (see
+  // vite.config.ts) — point wasmPaths there instead.
+  env.backends.onnx.wasm.wasmPaths = chrome.runtime.getURL("ort/");
+}
+
+const isWebGpuAvailable = typeof navigator !== "undefined" && "gpu" in navigator;
 
 // ── Pipeline singleton ────────────────────────────────────────────────────────
 
@@ -35,6 +44,7 @@ let _loading = false;
 let _ready = false;
 let _error: string | null = null;
 let _initPromise: Promise<void> | null = null;
+let _device: "webgpu" | "wasm" = "wasm";
 const _ports = new Set<chrome.runtime.Port>();
 
 function safePost(port: chrome.runtime.Port, message: object): void {
@@ -45,13 +55,42 @@ function safePost(port: chrome.runtime.Port, message: object): void {
   }
 }
 
+/**
+ * Prefer WebGPU (real hardware acceleration via the ONNX WebGPU execution
+ * provider) when available in this environment, falling back to the
+ * single-threaded WASM backend otherwise or if WebGPU init fails at runtime
+ * (e.g. blocked by a driver/flag issue on the user's machine).
+ */
+async function loadPipeline(): Promise<EmbedFn> {
+  if (isWebGpuAvailable) {
+    try {
+      const pipe = await createPipeline("feature-extraction", MODEL_ID, {
+        device: "webgpu",
+        dtype: "fp32",
+      });
+      _device = "webgpu";
+      console.info("[offscreen] Embedding model running on WebGPU");
+      return pipe as unknown as EmbedFn;
+    } catch (err) {
+      console.warn("[offscreen] WebGPU pipeline init failed, falling back to WASM:", err);
+    }
+  }
+
+  const pipe = await createPipeline("feature-extraction", MODEL_ID, {
+    device: "wasm",
+    dtype: "q8",
+  });
+  _device = "wasm";
+  return pipe as unknown as EmbedFn;
+}
+
 function startLoading(): Promise<void> {
   if (_initPromise) return _initPromise;
   _loading = true;
   _error = null;
-  _initPromise = createPipeline("feature-extraction", MODEL_ID, { quantized: true })
+  _initPromise = loadPipeline()
     .then((pipe) => {
-      _pipeline = pipe as unknown as EmbedFn;
+      _pipeline = pipe;
       _ready = true;
     })
     .catch((err: unknown) => {
@@ -86,6 +125,7 @@ chrome.runtime.onConnect.addListener((port) => {
         ready: _ready,
         loading: _loading,
         error: _error ?? undefined,
+        device: _device,
       });
       return;
     }
@@ -110,6 +150,7 @@ chrome.runtime.onConnect.addListener((port) => {
             vectors,
             ready: true,
             loading: false,
+            device: _device,
           });
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err);

@@ -39,7 +39,13 @@ export type ExtensionMessage =
   | { type: "SAVE_SUMMARY"; payload: { summary: import("@telegram-search/core").Summary } }
   | { type: "DELETE_SUMMARY"; payload: { id: string } }
   | { type: "LIST_SUMMARIES" }
-  | { type: "GET_EMBEDDING_STATUS" };
+  | { type: "GET_EMBEDDING_STATUS" }
+  | { type: "BATTERY_UPDATED" }
+  | { type: "GOOGLE_SIGN_IN" }
+  | { type: "GOOGLE_SIGN_OUT" }
+  | { type: "DRIVE_GET_BACKUP_INFO" }
+  | { type: "DRIVE_BACKUP_NOW" }
+  | { type: "DRIVE_RESTORE" };
 
 export type ExtensionResponse<T = unknown> =
   | { ok: true; result: T }

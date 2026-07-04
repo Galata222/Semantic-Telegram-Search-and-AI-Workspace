@@ -29,6 +29,9 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
   private provider: EmbeddingProvider | null = null;
   private onReady: OnEmbeddingReady | null = null;
   private retryDelayMs = 0;
+  private batchSize: number = EMBEDDING_BATCH_SIZE;
+  /** When true (e.g. low battery, low-end device), background-priority jobs are held back. */
+  private throttleBackground = false;
 
   /** Wire in a provider at runtime to activate Phase 2 embedding. */
   setProvider(provider: EmbeddingProvider, onReady: OnEmbeddingReady): void {
@@ -36,6 +39,24 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
     this.onReady = onReady;
     log.info("Embedding provider registered");
     void this.scheduleFlush();
+  }
+
+  /**
+   * Adapt batching to the current device's capabilities. Called by the
+   * platform adapter, which is the only layer with access to navigator/
+   * battery signals — this service just consumes the resulting numbers.
+   */
+  setDeviceProfile(profile: { batchSize: number; throttleBackground: boolean }): void {
+    this.batchSize = Math.max(1, profile.batchSize);
+    const wasThrottled = this.throttleBackground;
+    this.throttleBackground = profile.throttleBackground;
+    log.debug(
+      `Device profile updated: batchSize=${this.batchSize}, throttleBackground=${this.throttleBackground}`,
+    );
+    // Resume background jobs immediately if throttling was just lifted.
+    if (wasThrottled && !this.throttleBackground && !this.paused && this.provider) {
+      void this.scheduleFlush();
+    }
   }
 
   enqueue(job: EmbeddingJob): Promise<void> {
@@ -46,7 +67,7 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
     return Promise.resolve();
   }
 
-  async flush(batchSize = EMBEDDING_BATCH_SIZE): Promise<void> {
+  async flush(batchSize = this.batchSize): Promise<void> {
     if (!this.provider || !this.onReady || this.processing) return;
 
     const batch = this.drainBatch(batchSize);
@@ -97,8 +118,12 @@ export class EmbeddingQueueService implements IEmbeddingQueue {
   }
 
   private drainBatch(size: number): EmbeddingJob[] {
+    const priorities = this.throttleBackground
+      ? (["high", "normal"] as const)
+      : (["high", "normal", "background"] as const);
+
     const batch: EmbeddingJob[] = [];
-    for (const priority of ["high", "normal", "background"] as const) {
+    for (const priority of priorities) {
       while (batch.length < size && this.queues[priority].length > 0) {
         batch.push(this.queues[priority].shift()!);
       }

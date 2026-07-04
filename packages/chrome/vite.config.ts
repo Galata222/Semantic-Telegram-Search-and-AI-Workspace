@@ -3,6 +3,50 @@ import react from "@vitejs/plugin-react";
 import { crx } from "@crxjs/vite-plugin";
 import manifest from "./src/manifest.json";
 import type { Plugin } from "vite";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * onnxruntime-web (bundled inside @huggingface/transformers for WebGPU
+ * support) resolves its .wasm/.mjs runtime files via `env.backends.onnx.wasm.wasmPaths`,
+ * which defaults to a jsdelivr CDN URL — blocked by our CSP (script-src 'self')
+ * and against the "no remotely-hosted code" policy for extensions anyway.
+ * Copy the exact variant files our config actually selects at runtime
+ * (see offscreen.ts) into dist/ort/ under their expected default filenames,
+ * so `wasmPaths` can point there instead.
+ *
+ * Only the two variants our code path can hit are copied — NOT the
+ * jsep/jspi builds (unused) or webgl/node bundles — each of the omitted
+ * variants is itself 10-25 MB, so pulling in every variant would roughly
+ * triple the extension's size for code paths we never execute.
+ */
+function copyOnnxRuntimeAssets(): Plugin {
+  const ortDist = resolve(
+    __dirname,
+    "../../node_modules/@huggingface/transformers/node_modules/onnxruntime-web/dist",
+  );
+  const files = [
+    "ort-wasm-simd-threaded.wasm", // device: "wasm" fallback path
+    "ort-wasm-simd-threaded.mjs",
+    "ort-wasm-simd-threaded.asyncify.wasm", // device: "webgpu" path (numThreads=1, proxy=false)
+    "ort-wasm-simd-threaded.asyncify.mjs",
+  ];
+
+  return {
+    name: "copy-onnxruntime-web-assets",
+    apply: "build",
+    closeBundle() {
+      const outDir = resolve(__dirname, "dist/ort");
+      mkdirSync(outDir, { recursive: true });
+      for (const file of files) {
+        copyFileSync(resolve(ortDist, file), resolve(outDir, file));
+      }
+    },
+  };
+}
 
 /**
  * CRXJS beta.26 strips permissions and CSP entries it doesn't recognise.
@@ -41,6 +85,7 @@ export default defineConfig({
     react(),
     crx({ manifest }),
     patchCrxManifest(),
+    copyOnnxRuntimeAssets(),
   ],
   build: {
     outDir: "dist",

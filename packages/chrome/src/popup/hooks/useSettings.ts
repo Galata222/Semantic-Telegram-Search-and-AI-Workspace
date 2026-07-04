@@ -4,6 +4,8 @@ import type { Settings } from "../../storage/settings-store.js";
 export function useSettings(): {
   settings: Settings | null;
   update: (patch: Partial<Settings>) => Promise<void>;
+  /** Apply a full Settings object already returned by another handler (e.g. Google sign-in), without a redundant UPDATE_SETTINGS round-trip. */
+  setSettings: (settings: Settings) => void;
 } {
   const [settings, setSettings] = useState<Settings | null>(null);
 
@@ -29,5 +31,5 @@ export function useSettings(): {
     }
   }, []);
 
-  return { settings, update };
+  return { settings, update, setSettings };
 }

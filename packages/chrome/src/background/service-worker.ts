@@ -21,6 +21,11 @@ chrome.runtime.onInstalled.addListener((details) => {
 const RETENTION_ALARM = "tgs-retention";
 void chrome.alarms.create(RETENTION_ALARM, { periodInMinutes: 360 });
 
+// Re-check device/battery signals periodically so embedding batch size and
+// background throttling adapt as conditions change (e.g. unplugged mid-session).
+const DEVICE_PROFILE_ALARM = "tgs-device-profile";
+void chrome.alarms.create(DEVICE_PROFILE_ALARM, { periodInMinutes: 15 });
+
 async function runRetentionCheck(): Promise<void> {
   const settings = await getSettings();
   if (settings.retentionDays <= 0) return; // 0 = keep forever, enforce nothing
@@ -37,6 +42,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
   if (alarm.name === RETENTION_ALARM) {
     void runRetentionCheck().catch((err: unknown) => log.error("Retention check failed:", err));
+  }
+  if (alarm.name === DEVICE_PROFILE_ALARM) {
+    void getContainer().refreshDeviceProfile();
   }
 });
 

@@ -1,8 +1,13 @@
 {
   "manifest_version": 3,
-  "name": "Telegram Semantic Search",
+  "name": "Semantic Search for Telegram Web",
   "version": "0.1.1",
-  "description": "Privacy-first semantic search and AI workspace for Telegram Web",
+  "description": "Privacy-first semantic search and AI workspace for Telegram Web. Unofficial and not affiliated with Telegram.",
+  "icons": {
+    "16": "src/icons/icon16.png",
+    "48": "src/icons/icon48.png",
+    "128": "src/icons/icon128.png"
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9SCOGmC2nrEz+qdmcSy8b9cee59vAzn8adR7hzh26/EZ7dbINwQYx3pKZCcnvNhNpeV7xBrx8bFGZwD44rWrUIYhVyYGzp0Yc0ykdwXSmsQQCewZzrVpWWIeQNltJTqHTCpfGG4eOgQEhR1Ts2hUVGnjGASG96sb1bpG6kIytA8W87YBBnyGye1j7qGnwDe9VsigQ2qunGEhYqLHi1aMQk4X8VNZHKTAFlLhKs2b6jkvSIc8IIuqsx2l4SdspKP9QDP+TLDAEC0qbga7tRjfO9VnqvIzB+amakb64/6MI2tir9uVKeV67B8bk4kjDGxxbnpJQpT8iwXd1WtkuDVVYQIDAQAB",
   "permissions": [
     "storage",
@@ -24,7 +29,6 @@
   "oauth2": {
     "client_id": "164129260019-6j3o8kpv8bem7063mtfh2vk20i09bv6r.apps.googleusercontent.com",
     "scopes": [
-      "https://www.googleapis.com/auth/drive.appdata",
       "https://www.googleapis.com/auth/userinfo.email",
       "https://www.googleapis.com/auth/userinfo.profile"
     ]
@@ -47,6 +51,11 @@
     "default_path": "src/popup/index.html"
   },
   "action": {
-    "default_title": "Telegram Semantic Search"
+    "default_title": "Semantic Search for Telegram Web",
+    "default_icon": {
+      "16": "src/icons/icon16.png",
+      "48": "src/icons/icon48.png",
+      "128": "src/icons/icon128.png"
+    }
   }
 }

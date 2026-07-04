@@ -65,7 +65,7 @@ function StepWelcome(): JSX.Element {
   return (
     <div style={stepStyle}>
       <div style={iconStyle}>⚡</div>
-      <h2 style={headingStyle}>Welcome to Telegram Semantic Search</h2>
+      <h2 style={headingStyle}>Welcome to Semantic Search for Telegram Web</h2>
       <p style={bodyTextStyle}>
         Your privacy-first AI knowledge layer for Telegram Web. Search your
         entire conversation history by meaning, not just keywords — with all

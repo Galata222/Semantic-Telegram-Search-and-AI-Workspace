@@ -73,7 +73,7 @@ export function WorkspacePanel(): JSX.Element {
             allWorkspaces={workspaces}
             expanded={expandedId === ws.id}
             onToggleExpand={() => setExpandedId((cur) => (cur === ws.id ? null : ws.id))}
-            onUpdate={(patch) => updateWorkspace(ws.id, patch)}
+            onUpdate={(patch) => void updateWorkspace(ws.id, patch)}
             onDelete={() => void deleteWorkspace(ws.id)}
             onMerge={(targetId) => void mergeWorkspaces(ws.id, targetId)}
             onPin={(messageId) => void pinItem(ws.id, messageId)}
@@ -243,7 +243,6 @@ function WorkspaceDetail({
       if (!cancelled) setMessages(result);
     });
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ws.id]);
 
   if (messages === null) {

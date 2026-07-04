@@ -1,12 +1,14 @@
 import { useSettings } from "../hooks/useSettings.js";
 import { useEmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
+import { useGoogleAccount } from "../hooks/useGoogleAccount.js";
 import { DataManagement } from "./DataManagement.js";
-import { GoogleSyncPanel } from "./GoogleSyncPanel.js";
+import { GoogleAccountPanel } from "./GoogleAccountPanel.js";
 import { AI_LEVELS } from "@telegram-search/shared";
 
 export function SettingsPanel(): JSX.Element {
   const { settings, update, setSettings } = useSettings();
   const embedStatus = useEmbeddingStatus();
+  const { state: googleState, signIn } = useGoogleAccount(setSettings);
 
   if (!settings) {
     return <p style={{ color: "#999", fontSize: 13 }}>Loading settings…</p>;
@@ -48,26 +50,36 @@ export function SettingsPanel(): JSX.Element {
               { level: AI_LEVELS.LEXICAL, name: "Level 1", desc: "BM25 · Fast" },
               { level: AI_LEVELS.SEMANTIC_RERANK, name: "Level 2", desc: "Semantic rerank" },
               { level: AI_LEVELS.FULL_SEMANTIC, name: "Level 3", desc: "Full semantic" },
-            ].map(({ level, name, desc }) => (
-              <button
-                key={level}
-                onClick={() => void update({ aiLevel: level })}
-                style={{
-                  flex: 1,
-                  padding: "6px 4px",
-                  border: `1.5px solid ${settings.aiLevel === level ? "#0088cc" : "#ddd"}`,
-                  borderRadius: 6,
-                  background: settings.aiLevel === level ? "#e8f4fb" : "#fff",
-                  color: settings.aiLevel === level ? "#0088cc" : "#444",
-                  fontSize: 11,
-                  cursor: "pointer",
-                }}
-              >
-                <div style={{ fontWeight: 600 }}>{name}</div>
-                <div style={{ color: "#888" }}>{desc}</div>
-              </button>
-            ))}
+            ].map(({ level, name, desc }) => {
+              const locked = level > AI_LEVELS.LEXICAL && !settings.googleAccount;
+              return (
+                <button
+                  key={level}
+                  onClick={() => (locked ? signIn() : void update({ aiLevel: level }))}
+                  disabled={locked && googleState !== "idle"}
+                  style={{
+                    flex: 1,
+                    padding: "6px 4px",
+                    border: `1.5px solid ${settings.aiLevel === level ? "#0088cc" : "#ddd"}`,
+                    borderRadius: 6,
+                    background: settings.aiLevel === level ? "#e8f4fb" : "#fff",
+                    color: settings.aiLevel === level ? "#0088cc" : locked ? "#aaa" : "#444",
+                    fontSize: 11,
+                    cursor: "pointer",
+                    opacity: locked ? 0.7 : 1,
+                  }}
+                >
+                  <div style={{ fontWeight: 600 }}>{locked ? `🔒 ${name}` : name}</div>
+                  <div style={{ color: "#888" }}>{desc}</div>
+                </button>
+              );
+            })}
           </div>
+          {!settings.googleAccount && (
+            <p style={{ fontSize: 11, color: "#888", margin: "6px 0 0" }}>
+              Level 2 and 3 require signing in with Google — click either to sign in.
+            </p>
+          )}
         </div>
 
         {/* Embedding model status — shown when Level 2+ is selected */}
@@ -104,8 +116,8 @@ export function SettingsPanel(): JSX.Element {
         )}
       </Section>
 
-      <Section title="Sync">
-        <GoogleSyncPanel settings={settings} onSettingsChange={setSettings} />
+      <Section title="Account">
+        <GoogleAccountPanel settings={settings} onSettingsChange={setSettings} />
       </Section>
 
       <Section title="Data">

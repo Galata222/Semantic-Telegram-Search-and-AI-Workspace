@@ -6,7 +6,6 @@ import type { SearchOptions, CreateWorkspaceInput, Summary, Message, Workspace }
 import type { ParsedMessage } from "../content-scripts/extractor/types.js";
 import type { Settings } from "../storage/settings-store.js";
 import * as googleAuth from "../services/googleAuth.js";
-import * as googleDrive from "../services/googleDrive.js";
 
 const SUMMARIES_KEY = "tgs:summaries";
 
@@ -235,7 +234,7 @@ export function initHandlers(): void {
     return { json: await buildExportJson() };
   });
 
-  // ── Google account / Drive sync ─────────────────────────────────────────────
+  // ── Google account ───────────────────────────────────────────────────────────
 
   registerHandler("GOOGLE_SIGN_IN", async () => {
     const account = await googleAuth.signIn();
@@ -244,20 +243,14 @@ export function initHandlers(): void {
 
   registerHandler("GOOGLE_SIGN_OUT", async () => {
     await googleAuth.signOut();
-    return updateSettings({ googleAccount: null });
-  });
-
-  registerHandler("DRIVE_GET_BACKUP_INFO", async () => {
-    return googleDrive.getBackupInfo();
-  });
-
-  registerHandler("DRIVE_BACKUP_NOW", async () => {
-    return googleDrive.backupToDrive(await buildExportJson());
-  });
-
-  registerHandler("DRIVE_RESTORE", async () => {
-    const json = await googleDrive.restoreFromDrive();
-    return restoreFromExportJson(json);
+    // Level 2/3 search requires sign-in — drop back to lexical-only so
+    // search behavior matches what the (now signed-out) UI shows as available.
+    const current = await getSettings();
+    const patch: Partial<Settings> =
+      current.aiLevel > AI_LEVELS.LEXICAL
+        ? { googleAccount: null, aiLevel: AI_LEVELS.LEXICAL }
+        : { googleAccount: null };
+    return updateSettings(patch);
   });
 
   // ── Settings ───────────────────────────────────────────────────────────────
@@ -342,34 +335,4 @@ async function buildExportJson(): Promise<string> {
   };
 
   return JSON.stringify(payload, null, 2);
-}
-
-/**
- * Restore a backup produced by buildExportJson(). Messages are re-indexed
- * through IndexerService so ids are recomputed from content (stable-hash —
- * naturally dedupes against what's already local) and BM25 tokens are
- * regenerated. Workspaces are restored with their original id preserved so
- * restored messages' workspaceIds still resolve.
- */
-async function restoreFromExportJson(
-  json: string,
-): Promise<{ addedMessages: number; skippedMessages: number; workspaceCount: number }> {
-  const c = getContainer();
-  const parsed = JSON.parse(json) as Partial<ExportPayload>;
-  if (!Array.isArray(parsed.messages)) {
-    throw new Error("Backup is missing a messages array");
-  }
-
-  const toIndex = parsed.messages.map(({ id: _id, ...rest }) => rest);
-  const { added, skipped } = await c.indexer.indexBatch(toIndex);
-
-  for (const workspace of parsed.workspaces ?? []) {
-    await c.workspace.restoreWorkspace(workspace);
-  }
-
-  return {
-    addedMessages: added,
-    skippedMessages: skipped,
-    workspaceCount: parsed.workspaces?.length ?? 0,
-  };
 }

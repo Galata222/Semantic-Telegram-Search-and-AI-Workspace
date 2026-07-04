@@ -101,7 +101,7 @@ export function App(): JSX.Element {
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 3% 8px" }}>
           <PaperPlaneIcon />
           <h1 style={{ margin: 0, fontSize: 19, fontWeight: 600, color: "#fff", letterSpacing: 0.2 }}>
-            Telegram Search
+            Semantic Search
           </h1>
         </div>
 

@@ -6,6 +6,7 @@
   "scripts": {
     "build": "npm run build -w packages/chrome",
     "dev": "npm run dev -w packages/chrome",
+    "prelint": "tsc --build",
     "lint": "eslint \"packages/*/src/**/*.{ts,tsx}\"",
     "typecheck": "tsc --build",
     "test": "vitest run",

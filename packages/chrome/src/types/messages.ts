@@ -42,10 +42,7 @@ export type ExtensionMessage =
   | { type: "GET_EMBEDDING_STATUS" }
   | { type: "BATTERY_UPDATED" }
   | { type: "GOOGLE_SIGN_IN" }
-  | { type: "GOOGLE_SIGN_OUT" }
-  | { type: "DRIVE_GET_BACKUP_INFO" }
-  | { type: "DRIVE_BACKUP_NOW" }
-  | { type: "DRIVE_RESTORE" };
+  | { type: "GOOGLE_SIGN_OUT" };
 
 export type ExtensionResponse<T = unknown> =
   | { ok: true; result: T }

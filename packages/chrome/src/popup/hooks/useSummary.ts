@@ -14,7 +14,7 @@ export function useSummary(): {
   discard: () => void;
   remove: (id: string) => Promise<void>;
   regenerate: (summary: Summary) => Promise<void>;
-  editSummary: (id: string, text: string) => Promise<void>;
+  editSummary: (id: string, text: string) => void;
 } {
   const [saved, setSaved] = useState<Summary[]>([]);
   const [generateState, setGenerateState] = useState<GenerateState>("idle");
@@ -122,7 +122,7 @@ export function useSummary(): {
     }
   }, []);
 
-  const editSummary = useCallback(async (id: string, text: string) => {
+  const editSummary = useCallback((id: string, text: string) => {
     setSaved((prev) => {
       const existing = prev.find((s) => s.id === id);
       if (!existing) return prev;

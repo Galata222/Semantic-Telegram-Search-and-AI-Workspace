@@ -1,6 +1,6 @@
 # Privacy Policy — Semantic Search for Telegram Web
 
-_Last updated: [FILL IN DATE]_
+_Last updated: 7/72026_
 
 Semantic Search for Telegram Web ("the extension") is an unofficial browser extension and is not affiliated with, endorsed by, or sponsored by Telegram.
 
@@ -61,4 +61,4 @@ If this policy changes, the updated version will be published at this same URL w
 
 ## Contact
 
-[FILL IN: your contact email or support URL]
+galatawako222@gmail.com

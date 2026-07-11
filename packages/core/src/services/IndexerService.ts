@@ -29,11 +29,17 @@ export class IndexerService implements IIndexerService {
   ) {}
 
   async indexMessage(raw: Omit<Message, "id">): Promise<boolean> {
-    const id = await stableMessageId(
-      raw.chatId,
-      String(raw.timestamp) + raw.text.slice(0, 32),
-      raw.timestamp
-    );
+    // Prefer Telegram's own message id when the extractor found one — it's
+    // stable across re-extractions, whereas the timestamp fallback below
+    // depends on a real parsed timestamp (the extractor withholds messages
+    // that have neither, precisely so a volatile identity never lands here).
+    const id = raw.nativeId
+      ? await stableMessageId(raw.chatId, raw.nativeId, 0)
+      : await stableMessageId(
+          raw.chatId,
+          String(raw.timestamp) + raw.text.slice(0, 32),
+          raw.timestamp
+        );
 
     if (await this.storage.hasMessage(id)) return false;
 

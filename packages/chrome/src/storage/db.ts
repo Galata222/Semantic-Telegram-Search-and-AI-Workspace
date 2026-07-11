@@ -13,10 +13,17 @@ export interface ColdChunk {
   chatIds: string[];
 }
 
+/** Plaintext index of message IDs that live in a cold chunk — lets hasMessage() check archived status without decrypting. */
+export interface ArchivedIdRecord {
+  id: string;
+  chunkId: string;
+}
+
 export class TelegramSearchDB extends Dexie {
   messages!: Table<Message, string>;
   files!: Table<IndexedFile, string>;
   coldChunks!: Table<ColdChunk, string>;
+  archivedIds!: Table<ArchivedIdRecord, string>;
 
   constructor() {
     super(DB_NAME);
@@ -24,6 +31,9 @@ export class TelegramSearchDB extends Dexie {
       messages: "id, chatId, timestamp, *workspaceIds",
       files: "id, messageId, chatId, timestamp, category",
       coldChunks: "id, createdAt",
+    });
+    this.version(2).stores({
+      archivedIds: "id, chunkId",
     });
   }
 }

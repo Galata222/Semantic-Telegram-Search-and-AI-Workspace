@@ -27,6 +27,7 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
   const [open, setOpen] = useState(false);
   const [chats, setChats] = useState<ChatInfo[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [chatSearch, setChatSearch] = useState("");
 
   useEffect(() => {
     chrome.runtime
@@ -64,6 +65,10 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
       : [...filters.chatIds, id];
     set({ chatIds: next });
   };
+
+  const filteredChats = chats.filter((chat) =>
+    chat.name.toLowerCase().includes(chatSearch.trim().toLowerCase())
+  );
 
   const toggleWorkspace = (id: string) => {
     const next = filters.workspaceIds.includes(id)
@@ -137,8 +142,17 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
           {/* Chat filter */}
           {chats.length > 0 && (
             <FilterSection label="Chats">
+              {chats.length > 5 && (
+                <input
+                  type="text"
+                  value={chatSearch}
+                  onChange={(e) => setChatSearch(e.target.value)}
+                  placeholder="Search chats…"
+                  style={chatSearchInputStyle}
+                />
+              )}
               <div style={{ maxHeight: 100, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
-                {chats.map((chat) => (
+                {filteredChats.map((chat) => (
                   <CheckRow
                     key={chat.id}
                     label={chat.name}
@@ -148,6 +162,9 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
                     onChange={() => toggleChat(chat.id)}
                   />
                 ))}
+                {filteredChats.length === 0 && (
+                  <p style={{ margin: "4px 0", fontSize: 12, color: "#9AA1A9" }}>No chats match "{chatSearch}".</p>
+                )}
               </div>
             </FilterSection>
           )}
@@ -307,6 +324,18 @@ const toggleBtnStyle: React.CSSProperties = {
   display: "flex",
   alignItems: "center",
   gap: 5,
+};
+
+const chatSearchInputStyle: React.CSSProperties = {
+  width: "100%",
+  fontSize: 12,
+  padding: "5px 8px",
+  border: "1px solid #DDE1E7",
+  borderRadius: 7,
+  boxSizing: "border-box",
+  color: "#333",
+  outline: "none",
+  marginBottom: 6,
 };
 
 const clearBtnStyle: React.CSSProperties = {

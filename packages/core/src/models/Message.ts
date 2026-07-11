@@ -6,6 +6,8 @@ export interface Message {
   readonly chatName: string;
   readonly senderId?: string;
   readonly senderName?: string;
+  /** Telegram's own message id (data-mid / data-message-id), when the DOM exposes one — far more stable than a parsed timestamp for dedup. */
+  readonly nativeId?: string;
   readonly text: string;
   readonly timestamp: number;
   readonly type: MessageType;

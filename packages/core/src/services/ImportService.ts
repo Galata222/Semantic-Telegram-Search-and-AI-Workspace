@@ -196,6 +196,9 @@ function mapExportMessage(
     chatName,
     ...(raw.from_id !== undefined && { senderId: raw.from_id }),
     ...(raw.from !== undefined && { senderName: raw.from }),
+    // Telegram's own message id, so an export overlapping with live-indexed
+    // history dedupes against it instead of creating a duplicate row.
+    nativeId: String(raw.id),
     text,
     timestamp: new Date(raw.date).getTime(),
     type: detectExportType(raw, attachments, links),

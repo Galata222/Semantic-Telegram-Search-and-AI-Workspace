@@ -36,12 +36,20 @@ export class HotStore implements IStorageService {
       db.messages.where("chatId").equals(chatId).toArray(),
       this.getArchivedMessages({ chatIds: [chatId] }),
     ]);
-    return [...hot, ...cold];
+    return dedupeMessages(hot, cold);
   }
 
   async getMessagesByWorkspaceId(workspaceId: string): Promise<Message[]> {
-    // *workspaceIds is a multi-entry index, so .equals() matches any element in the array
-    return db.messages.where("workspaceIds").equals(workspaceId).toArray();
+    // *workspaceIds is a multi-entry index, so .equals() matches any element in the array.
+    // Workspace membership isn't reflected in cold chunk metadata, so unlike the chatId/date
+    // queries above we can't skip irrelevant chunks — every chunk must be decrypted and
+    // filtered in memory to find archived messages that belong to this workspace.
+    const [hot, cold] = await Promise.all([
+      db.messages.where("workspaceIds").equals(workspaceId).toArray(),
+      this.getArchivedMessages({}),
+    ]);
+    const coldMatches = cold.filter((m) => m.workspaceIds.includes(workspaceId));
+    return dedupeMessages(hot, coldMatches);
   }
 
   async getAllMessages(query?: MessageQuery): Promise<Message[]> {
@@ -69,7 +77,7 @@ export class HotStore implements IStorageService {
       }),
     ]);
 
-    return [...hot, ...cold]
+    return dedupeMessages(hot, cold)
       .sort((a, b) => b.timestamp - a.timestamp)
       .slice(0, limit);
   }
@@ -104,16 +112,24 @@ export class HotStore implements IStorageService {
   }
 
   async getChatIds(): Promise<string[]> {
-    const keys = await db.messages.orderBy("chatId").uniqueKeys();
-    return keys.map(String);
+    const [hotKeys, chunks] = await Promise.all([
+      db.messages.orderBy("chatId").uniqueKeys(),
+      db.coldChunks.toArray(),
+    ]);
+    // ColdChunk.chatIds is unencrypted metadata, so chats archived out of hot
+    // storage entirely can still be found without decrypting anything.
+    const ids = new Set<string>(hotKeys.map(String));
+    for (const chunk of chunks) {
+      for (const id of chunk.chatIds) ids.add(id);
+    }
+    return [...ids];
   }
 
   async getChatInfos(): Promise<ChatInfo[]> {
-    const keys = await db.messages.orderBy("chatId").uniqueKeys();
-    const chatIds = keys.map(String);
+    const chatIds = await this.getChatIds();
     const infos = await Promise.all(
       chatIds.map(async (id) => {
-        const messages = await db.messages.where("chatId").equals(id).toArray();
+        const messages = await this.getMessagesByChatId(id);
         return {
           id,
           name: chooseChatDisplayName(id, messages),
@@ -129,12 +145,19 @@ export class HotStore implements IStorageService {
   }
 
   async deleteMessage(id: string): Promise<void> {
-    await db.messages.delete(id);
+    await this.ensureColdArchive();
+    await Promise.all([
+      db.messages.delete(id),
+      this.coldArchive.deleteMessage(id),
+    ]);
   }
 
   async hasMessage(id: string): Promise<boolean> {
-    const count = await db.messages.where("id").equals(id).count();
-    return count > 0;
+    const [hotCount, archived] = await Promise.all([
+      db.messages.where("id").equals(id).count(),
+      db.archivedIds.get(id),
+    ]);
+    return hotCount > 0 || archived !== undefined;
   }
 
   async updateMessageWorkspaces(messageId: string, workspaceIds: string[]): Promise<void> {
@@ -191,8 +214,16 @@ export class HotStore implements IStorageService {
       db.messages.clear(),
       db.files.clear(),
       db.coldChunks.clear(),
+      db.archivedIds.clear(),
     ]);
   }
+}
+
+/** Merge hot + cold results, preferring the hot copy when a message exists in both (pre-fix duplicates). */
+function dedupeMessages(hot: Message[], cold: Message[]): Message[] {
+  const seen = new Set(hot.map((m) => m.id));
+  const uniqueCold = cold.filter((m) => !seen.has(m.id));
+  return [...hot, ...uniqueCold];
 }
 
 function chooseChatDisplayName(chatId: string, messages: Message[]): string {

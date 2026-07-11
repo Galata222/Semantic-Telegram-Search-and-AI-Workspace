@@ -30,7 +30,19 @@ export class ColdArchive {
       });
     }
 
+    await this.backfillArchivedIds();
     log.info("ColdArchive initialized");
+  }
+
+  /** Repairs chunks archived before the archivedIds index existed, so hasMessage() can see them without re-decrypting on every check. */
+  private async backfillArchivedIds(): Promise<void> {
+    const chunks = await db.coldChunks.toArray();
+    for (const chunk of chunks) {
+      const indexed = await db.archivedIds.where("chunkId").equals(chunk.id).count();
+      if (indexed >= chunk.messageCount) continue;
+      const messages = await this.retrieveChunk(chunk.id);
+      await db.archivedIds.bulkPut(messages.map((m) => ({ id: m.id, chunkId: chunk.id })));
+    }
   }
 
   async archiveMessages(messages: Message[], chunkId: string): Promise<void> {
@@ -55,6 +67,7 @@ export class ColdArchive {
     };
 
     await db.coldChunks.put(chunk);
+    await db.archivedIds.bulkPut(messages.map((m) => ({ id: m.id, chunkId })));
     log.info(`Archived ${messages.length} messages → chunk ${chunkId}`);
   }
 
@@ -73,6 +86,35 @@ export class ColdArchive {
 
   async deleteChunk(chunkId: string): Promise<void> {
     await db.coldChunks.delete(chunkId);
+    await db.archivedIds.where("chunkId").equals(chunkId).delete();
+  }
+
+  /**
+   * Remove a single archived message. Chunks hold many messages in one encrypted
+   * blob, so this decrypts the owning chunk, drops the message, and re-encrypts
+   * the remainder (or deletes the chunk outright if it was the last message in it).
+   * No-op if the id isn't archived.
+   */
+  async deleteMessage(id: string): Promise<void> {
+    const record = await db.archivedIds.get(id);
+    if (!record) return;
+
+    const chunk = await db.coldChunks.get(record.chunkId);
+    if (!chunk) {
+      await db.archivedIds.delete(id);
+      return;
+    }
+
+    const messages = await this.retrieveChunk(chunk.id);
+    const remaining = messages.filter((m) => m.id !== id);
+
+    if (remaining.length === 0) {
+      await this.deleteChunk(chunk.id);
+      return;
+    }
+
+    await this.archiveMessages(remaining, chunk.id);
+    await db.archivedIds.delete(id);
   }
 
   async listChunks(): Promise<Omit<ColdChunk, "iv" | "ciphertext">[]> {

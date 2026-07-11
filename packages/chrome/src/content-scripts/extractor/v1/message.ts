@@ -82,6 +82,12 @@ export const v1Extractor: ExtractorV1 = {
     const seen = new Set<string>();
     const results: ParsedMessage[] = [];
 
+    // Telegram only renders the sender name/avatar on the first bubble of a
+    // consecutive run from the same person — later bubbles in the group carry
+    // no name element at all, so we inherit the last one seen in DOM order.
+    let lastSenderId: string | undefined;
+    let lastSenderName: string | undefined;
+
     for (const bubble of root.querySelectorAll(BUBBLE)) {
       const textEl = bubble.querySelector(TEXT);
       if (!textEl && !bubble.querySelector(PHOTO_THUMB) && !bubble.querySelector(DOC_NAME)) {
@@ -89,15 +95,29 @@ export const v1Extractor: ExtractorV1 = {
       }
 
       const text = textEl ? extractCleanText(textEl) : "";
-      const timestamp = parseTimestamp(bubble);
+      const nativeId = extractNativeId(bubble);
+      const parsedTimestamp = parseTimestamp(bubble);
+
+      // With neither a native id nor a real parsed timestamp, we have no
+      // stable identity for this bubble — indexing it now would require a
+      // Date.now() stand-in that mints a new id (and a duplicate row) on
+      // every later re-extraction. Skip; a future mutation pass will pick it
+      // up once the DOM has settled enough to expose one of the two.
+      if (nativeId === undefined && parsedTimestamp === null) continue;
+      const timestamp = parsedTimestamp ?? Date.now();
+
       const msgType = detectType(bubble);
       const links = extractLinks(bubble);
       const attachments = extractAttachments(bubble);
-      const senderId = extractSenderId(bubble);
-      const senderName = extractSenderName(bubble);
 
-      // Dedup within this extraction pass using text+timestamp fingerprint
-      const fp = `${timestamp}:${text.slice(0, 40)}`;
+      const senderId = extractSenderId(bubble) ?? lastSenderId;
+      const senderName = extractSenderName(bubble) ?? lastSenderName;
+      lastSenderId = senderId;
+      lastSenderName = senderName;
+
+      // Dedup within this extraction pass — prefer the stable native id when
+      // present, since text+timestamp fingerprints collide across groups.
+      const fp = nativeId ?? `${timestamp}:${text.slice(0, 40)}`;
       if (seen.has(fp)) continue;
       seen.add(fp);
 
@@ -109,6 +129,7 @@ export const v1Extractor: ExtractorV1 = {
         chatName: ctx.chatName,
         ...(senderId !== undefined && { senderId }),
         ...(senderName !== undefined && { senderName }),
+        ...(nativeId !== undefined && { nativeId }),
         text,
         timestamp,
         type: msgType,
@@ -174,9 +195,10 @@ function extractCleanText(el: Element): string {
   return clone.textContent?.trim() ?? "";
 }
 
-function parseTimestamp(bubble: Element): number {
+/** Returns null when no reliable timestamp can be read — callers must not fall back to Date.now() themselves, since that mints a new value (and thus a new derived id) on every re-extraction of the same bubble. */
+function parseTimestamp(bubble: Element): number | null {
   const timeEl = bubble.querySelector(TIMESTAMP);
-  if (!timeEl) return Date.now();
+  if (!timeEl) return null;
 
   // 1. Prefer data-* unix timestamp set by TG Web K
   const ts = timeEl.getAttribute("data-timestamp") ?? timeEl.getAttribute("data-time");
@@ -200,9 +222,8 @@ function parseTimestamp(bubble: Element): number {
     }
   }
 
-  // 3. Last resort: text content looks like "HH:MM" — unusable alone for a date,
-  //    so we fall back to now (dedup still works via text fingerprint)
-  return Date.now();
+  // 3. Last resort: text content looks like "HH:MM" — unusable alone for a date
+  return null;
 }
 
 function detectType(bubble: Element): MessageType {
@@ -237,6 +258,14 @@ function extractAttachments(bubble: Element): { name: string; mimeType: string; 
   }
 
   return results;
+}
+
+function extractNativeId(bubble: Element): string | undefined {
+  return (
+    bubble.getAttribute("data-mid") ??
+    bubble.getAttribute("data-message-id") ??
+    undefined
+  );
 }
 
 function extractSenderId(bubble: Element): string | undefined {

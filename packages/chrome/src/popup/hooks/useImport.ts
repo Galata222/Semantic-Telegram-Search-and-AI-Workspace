@@ -8,6 +8,7 @@ export function useImport(): {
   progress: ImportProgress | null;
   error: string | null;
   startImport: (file: File) => void;
+  cancelImport: () => void;
   reset: () => void;
 } {
   const [state, setState] = useState<ImportState>("idle");
@@ -58,11 +59,15 @@ export function useImport(): {
     reader.readAsText(file, "utf-8");
   }, []);
 
+  const cancelImport = useCallback(() => {
+    void chrome.runtime.sendMessage({ type: "CANCEL_IMPORT" }).catch(() => {});
+  }, []);
+
   const reset = useCallback(() => {
     setState("idle");
     setProgress(null);
     setError(null);
   }, []);
 
-  return { state, progress, error, startImport, reset };
+  return { state, progress, error, startImport, cancelImport, reset };
 }

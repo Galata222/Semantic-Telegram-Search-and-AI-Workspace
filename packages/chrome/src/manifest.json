@@ -1,20 +1,21 @@
 {
   "manifest_version": 3,
-  "name": "Semantic Search for Telegram Web",
-  "version": "0.1.2",
+  "name": "ChatSearch",
+  "version": "1.1.0",
   "description": "Privacy-first semantic search and AI workspace for Telegram Web. Unofficial and not affiliated with Telegram.",
   "icons": {
     "16": "src/icons/icon16.png",
     "48": "src/icons/icon48.png",
     "128": "src/icons/icon128.png"
   },
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9SCOGmC2nrEz+qdmcSy8b9cee59vAzn8adR7hzh26/EZ7dbINwQYx3pKZCcnvNhNpeV7xBrx8bFGZwD44rWrUIYhVyYGzp0Yc0ykdwXSmsQQCewZzrVpWWIeQNltJTqHTCpfGG4eOgQEhR1Ts2hUVGnjGASG96sb1bpG6kIytA8W87YBBnyGye1j7qGnwDe9VsigQ2qunGEhYqLHi1aMQk4X8VNZHKTAFlLhKs2b6jkvSIc8IIuqsx2l4SdspKP9QDP+TLDAEC0qbga7tRjfO9VnqvIzB+amakb64/6MI2tir9uVKeV67B8bk4kjDGxxbnpJQpT8iwXd1WtkuDVVYQIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsbDXk2bq75IThHf3xk5Rag9hu4FbVfP0nFl+gKD40Ms0aGzWMOzoHEqmrkf5+0hTDv+0RTsoux5tUrIdx59i68asP3DllSL/aj+weBzGgnzrS7pSnponWX06EB95LBl3lR1s2JxCX1PtXvhSB6oa/eq1m1YlYxttEoO18xpqcTFWNbPAEJMkarcRYCW4ksAvl2EMdtP3FypVBoccWP9fSd2S8UBp9q4TDIKUHaI6CqzKmb3UEZFd/CoGp+yKF9kiQh/ti5G58vSvLBcp3elHB78LRhAQFdbGF6QkVRQHcswKAuujG+GPxkj1FiqmCBlGglqOytWDMBXZZ7DIcXJtLwIDAQAB",
   "permissions": [
     "storage",
     "alarms",
     "sidePanel",
     "offscreen",
-    "identity"
+    "identity",
+    "scripting"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
@@ -23,6 +24,7 @@
     "https://web.telegram.org/*",
     "https://k.web.telegram.org/*",
     "https://api.anthropic.com/*",
+    "https://generativelanguage.googleapis.com/*",
     "https://www.googleapis.com/*",
     "https://oauth2.googleapis.com/*"
   ],
@@ -51,7 +53,7 @@
     "default_path": "src/popup/index.html"
   },
   "action": {
-    "default_title": "Semantic Search for Telegram Web",
+    "default_title": "ChatSearch",
     "default_icon": {
       "16": "src/icons/icon16.png",
       "48": "src/icons/icon48.png",

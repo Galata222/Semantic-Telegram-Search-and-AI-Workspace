@@ -4,9 +4,11 @@ import {
   WorkspaceService,
   ImportService,
   SummaryService,
+  RagService,
   EmbeddingQueueService,
 } from "@telegram-search/core";
 import { HotStore } from "../storage/hot-store.js";
+import { embeddingJobStore } from "../storage/embedding-job-store.js";
 import { chromeAdapter } from "../adapter/ChromeAdapter.js";
 import { CompositeSummaryProvider } from "./CompositeSummaryProvider.js";
 import { TransformersEmbeddingProvider } from "./TransformersEmbeddingProvider.js";
@@ -24,7 +26,9 @@ export class ServiceContainer {
   readonly search = new SearchService(this.store);
   readonly workspace = new WorkspaceService(chromeAdapter, this.store);
   readonly importer = new ImportService(this.indexer);
-  readonly summary = new SummaryService(this.store, new CompositeSummaryProvider());
+  readonly summaryProvider = new CompositeSummaryProvider();
+  readonly summary = new SummaryService(this.store, this.summaryProvider);
+  readonly rag = new RagService(this.search, this.summaryProvider);
 
   // Set when Level 2+ is activated
   embeddingProvider: TransformersEmbeddingProvider | null = null;
@@ -33,8 +37,23 @@ export class ServiceContainer {
     log.info("ServiceContainer initialized");
     // Re-activate embedding pipeline if Level 2+ was already configured
     // before this service-worker activation (SW can be killed and restarted)
-    void this._autoActivate();
-    void this.refreshDeviceProfile();
+    void this._bootstrap();
+  }
+
+  private async _bootstrap(): Promise<void> {
+    try {
+      await this.embeddingQueue.setPersistence(embeddingJobStore);
+    } catch (err) {
+      log.warn("Embedding queue persistence init failed:", err);
+    }
+    try {
+      const { ensureSearchIndexMigrated } = await import("./search-index-migration.js");
+      await ensureSearchIndexMigrated();
+    } catch (err) {
+      log.warn("Search index migration failed:", err);
+    }
+    await this._autoActivate();
+    await this.refreshDeviceProfile();
   }
 
   /** Re-read device/battery signals and adapt embedding batch size accordingly. */

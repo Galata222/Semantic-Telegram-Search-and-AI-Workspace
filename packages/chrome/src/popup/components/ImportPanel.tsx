@@ -16,7 +16,7 @@ export function ImportPanel(): JSX.Element {
 // ── Import ────────────────────────────────────────────────────────────────────
 
 function ImportSection(): JSX.Element {
-  const { state, progress, error, startImport, reset } = useImport();
+  const { state, progress, error, startImport, cancelImport, reset } = useImport();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -26,11 +26,11 @@ function ImportSection(): JSX.Element {
 
   return (
     <div>
-      <SectionHeading>Import Telegram Export</SectionHeading>
+      <SectionHeading>Import</SectionHeading>
       <p style={descStyle}>
-        Export your data from{" "}
-        <strong>Telegram Desktop → Settings → Advanced → Export Data</strong>.
-        Select the <code>result.json</code> file to index your full history.
+        Import a <strong>Telegram Desktop</strong> <code>result.json</code> export
+        (Settings → Advanced → Export Data), or restore a backup previously exported
+        from this extension. You can cancel mid-import; messages already written stay indexed.
       </p>
 
       {state === "idle" && (
@@ -50,24 +50,39 @@ function ImportSection(): JSX.Element {
 
       {state === "reading" && <p style={infoStyle}>Reading file…</p>}
 
-      {state === "importing" && progress && (
+      {state === "importing" && (
         <div>
-          <ProgressBar value={progress.processed} max={progress.total} />
-          <p style={infoStyle}>
-            {progress.processed} / {progress.total} messages processed
-            {progress.added > 0 && ` · ${progress.added} added`}
-            {progress.skipped > 0 && ` · ${progress.skipped} skipped`}
-          </p>
+          {progress ? (
+            <>
+              <ProgressBar value={progress.processed} max={progress.total} />
+              <p style={infoStyle}>
+                {progress.processed} / {progress.total} messages processed
+                {progress.added > 0 && ` · ${progress.added} added`}
+                {progress.skipped > 0 && ` · ${progress.skipped} skipped`}
+              </p>
+            </>
+          ) : (
+            <p style={infoStyle}>Starting import…</p>
+          )}
+          <button
+            type="button"
+            onClick={cancelImport}
+            style={{ ...secondaryBtn, marginTop: 10, borderColor: "#E57373", color: "#C62828" }}
+            aria-label="Cancel import"
+          >
+            Cancel import
+          </button>
         </div>
       )}
 
-      {state === "importing" && !progress && <p style={infoStyle}>Starting import…</p>}
-
       {state === "done" && progress && (
         <div>
-          <p style={{ ...infoStyle, color: "#2e7d32" }}>
-            ✓ Import complete — {progress.added} messages added, {progress.skipped} already indexed
+          <p style={{ ...infoStyle, color: progress.cancelled ? "#E65100" : "#2e7d32" }}>
+            {progress.cancelled ? "⏹ Import cancelled" : "✓ Import complete"}
+            {" — "}
+            {progress.added} messages added, {progress.skipped} already indexed
             {progress.errors > 0 && `, ${progress.errors} errors`}
+            {progress.cancelled && " (partial import kept)"}
           </p>
           {progress.errorDetails.length > 0 && <ImportErrorDetails progress={progress} />}
           <button onClick={reset} style={secondaryBtn}>Import another file</button>

@@ -31,6 +31,7 @@ export function SearchBar({ value, onChange }: Props): JSX.Element {
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="Search messages, files, links…"
+        aria-label="Search messages, files, and links"
         autoFocus
         style={{
           width: "100%",

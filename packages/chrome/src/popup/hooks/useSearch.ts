@@ -7,6 +7,7 @@ export interface SearchFilterState {
   chatIds: string[];
   workspaceIds: string[];
   messageTypes: string[];
+  senderNames: string[];
   dateFrom: number | undefined;
   dateTo: number | undefined;
 }
@@ -15,6 +16,7 @@ const EMPTY_FILTERS: SearchFilterState = {
   chatIds: [],
   workspaceIds: [],
   messageTypes: [],
+  senderNames: [],
   dateFrom: undefined,
   dateTo: undefined,
 };
@@ -44,6 +46,7 @@ export function useSearch(): UseSearchReturn {
     filters.chatIds.length +
     filters.workspaceIds.length +
     filters.messageTypes.length +
+    filters.senderNames.length +
     (filters.dateFrom !== undefined ? 1 : 0) +
     (filters.dateTo !== undefined ? 1 : 0);
 
@@ -62,6 +65,7 @@ export function useSearch(): UseSearchReturn {
         ...(filters.chatIds.length > 0 && { chatIds: filters.chatIds }),
         ...(filters.workspaceIds.length > 0 && { workspaceIds: filters.workspaceIds }),
         ...(filters.messageTypes.length > 0 && { messageTypes: filters.messageTypes }),
+        ...(filters.senderNames.length > 0 && { senderNames: filters.senderNames }),
         ...(filters.dateFrom !== undefined && { dateFrom: filters.dateFrom }),
         ...(filters.dateTo !== undefined && { dateTo: filters.dateTo }),
       };

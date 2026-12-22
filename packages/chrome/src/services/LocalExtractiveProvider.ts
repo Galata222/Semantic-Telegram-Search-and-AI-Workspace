@@ -1,4 +1,4 @@
-import type { SummaryProvider, SummarySource } from "@telegram-search/core";
+import { parseTranscriptLine, type SummaryProvider, type SummarySource } from "@telegram-search/core";
 
 const ACTION_RE =
   /\b(todo|to[- ]do|action item|will do|please|need to|must|should|can you|could you|don't forget|remember to|follow up|follow-up|asap|urgent)\b/i;
@@ -20,11 +20,8 @@ export class LocalExtractiveProvider implements SummaryProvider {
       return Promise.resolve({ text: "No messages to summarize.", actionItems: [] });
     }
 
-    // Parse "[Sender]: body" format produced by SummaryService
-    const parsed = messages.map((raw) => {
-      const m = raw.match(/^\[(.+?)\]:\s*([\s\S]*)/);
-      return { sender: m?.[1] ?? "Unknown", body: (m?.[2] ?? raw).trim() };
-    });
+    // SummaryService uses "[Sender]: body"; RagService uses "[1] (Chat · Sender): body"
+    const parsed = messages.map((raw) => parseTranscriptLine(raw));
 
     // ── Participants ──────────────────────────────────────────────────────────
     const senderCounts = new Map<string, number>();
@@ -64,6 +61,44 @@ export class LocalExtractiveProvider implements SummaryProvider {
         return `${sender}: ${clean}`;
       })
       .slice(0, 8);
+
+    // ── Q&A path (RAG) — when the hint carries an explicit Question: ─────────
+    const questionMatch = hint?.match(/Question:\s*([\s\S]+)$/i);
+    if (questionMatch?.[1]) {
+      const qTokens = questionMatch[1]
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .split(/\s+/)
+        .filter((t) => t.length > 2);
+      const ranked = parsed
+        .map(({ sender, body }) => {
+          const lower = body.toLowerCase();
+          const hits = qTokens.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
+          return { sender, body, hits };
+        })
+        .filter((r) => r.hits > 0)
+        .sort((a, b) => b.hits - a.hits || b.body.length - a.body.length)
+        .slice(0, 3);
+
+      if (ranked.length === 0) {
+        return Promise.resolve({
+          text: "The retrieved messages do not clearly answer that question based on keyword overlap. Try enabling cloud AI or refining the question.",
+          actionItems,
+        });
+      }
+
+      const answer = ranked
+        .map((r) => {
+          const clean = r.body.length > 160 ? `${r.body.slice(0, 160)}…` : r.body;
+          return `${r.sender}: ${clean}`;
+        })
+        .join(" ");
+
+      return Promise.resolve({
+        text: `Based on ${ranked.length} matching message${ranked.length === 1 ? "" : "s"}: ${answer}`,
+        actionItems,
+      });
+    }
 
     // ── Compose summary ───────────────────────────────────────────────────────
     const lines: string[] = [

@@ -88,44 +88,67 @@ export function WorkspacePicker({ messageId, assignedIds, workspaces, onClose, o
             const checked = assignedIds.includes(ws.id);
             const loading = pending === ws.id;
             const isSuggested = suggested.has(ws.id);
+            const score = suggested.get(ws.id);
             return (
               <li key={ws.id}>
-                <label
+                <div
                   style={{
                     display: "flex",
                     alignItems: "center",
-                    gap: 8,
-                    padding: "6px 12px",
-                    cursor: loading ? "wait" : "pointer",
+                    gap: 6,
+                    padding: "6px 10px 6px 12px",
                     background: isSuggested ? "#fff9ec" : "transparent",
-                    transition: "background 0.1s",
                   }}
-                  onMouseEnter={(e) => { (e.currentTarget as HTMLLabelElement).style.background = "#f0f8ff"; }}
-                  onMouseLeave={(e) => { (e.currentTarget as HTMLLabelElement).style.background = isSuggested ? "#fff9ec" : "transparent"; }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={loading}
-                    onChange={() => void toggle(ws.id)}
-                    style={{ width: 13, height: 13, cursor: "pointer", flexShrink: 0 }}
-                  />
-                  <span style={{ fontSize: 12, color: "#222", flex: 1 }}>{ws.name}</span>
-                  {isSuggested && (
-                    <span style={{ fontSize: 11, color: "#e67e00" }} title="Suggested — similar to messages already in this workspace">
-                      ✨
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      flex: 1,
+                      minWidth: 0,
+                      cursor: loading ? "wait" : "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={loading}
+                      onChange={() => void toggle(ws.id)}
+                      style={{ width: 13, height: 13, cursor: "pointer", flexShrink: 0 }}
+                    />
+                    <span style={{ fontSize: 12, color: "#222", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {ws.name}
                     </span>
+                    <span style={{
+                      fontSize: 10, color: "#999", background: "#f0f0f0",
+                      padding: "1px 5px", borderRadius: 3, flexShrink: 0,
+                    }}>
+                      {ws.type}
+                    </span>
+                  </label>
+                  {isSuggested && !checked && (
+                    <button
+                      type="button"
+                      onClick={() => void toggle(ws.id)}
+                      disabled={loading}
+                      title={score !== undefined ? `${Math.round(score * 100)}% similar` : "Suggested"}
+                      style={{
+                        flexShrink: 0,
+                        border: "1px solid #F0C36A",
+                        background: "#FFF8E7",
+                        color: "#9A6B00",
+                        borderRadius: 5,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        padding: "2px 6px",
+                        cursor: loading ? "wait" : "pointer",
+                      }}
+                    >
+                      {loading ? "…" : "Add"}
+                    </button>
                   )}
-                  <span style={{
-                    fontSize: 10, color: "#999", background: "#f0f0f0",
-                    padding: "1px 5px", borderRadius: 3,
-                  }}>
-                    {ws.type}
-                  </span>
-                  {loading && (
-                    <span style={{ fontSize: 10, color: "#aaa" }}>…</span>
-                  )}
-                </label>
+                </div>
               </li>
             );
           })}

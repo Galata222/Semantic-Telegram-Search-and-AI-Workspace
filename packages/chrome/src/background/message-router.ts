@@ -6,7 +6,7 @@ const log = createLogger("router");
 type Handler = (
   payload: unknown,
   sender: chrome.runtime.MessageSender
-) => Promise<unknown> | void;
+) => unknown;
 
 const handlers = new Map<string, Handler>();
 

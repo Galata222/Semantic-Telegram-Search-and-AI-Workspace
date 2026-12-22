@@ -73,6 +73,11 @@ export class SearchService implements ISearchService {
 
     // ── Level 2: semantic reranking ───────────────────────────────────────────
     if (aiLevel >= AI_LEVELS.SEMANTIC_RERANK && options.queryVector?.length) {
+      // Keyword search can miss a paraphrase or a query in another language.
+      // When BM25 finds nothing, fall back to the embedding scan.
+      if (scored.length === 0) {
+        return this.fullSemantic(options, queryTokens, start);
+      }
       return this.rerank(scored, options.queryVector, options, queryTokens, start);
     }
 
@@ -232,6 +237,13 @@ export class SearchService implements ISearchService {
     if (f?.fileTypes && f.fileTypes.length > 0) {
       const types = new Set(f.fileTypes);
       msgs = msgs.filter((m) => messageHasFileType(m, types));
+    }
+
+    if (f?.senderNames && f.senderNames.length > 0) {
+      const senders = new Set(f.senderNames.map((s) => s.toLowerCase()));
+      msgs = msgs.filter(
+        (m) => m.senderName !== undefined && senders.has(m.senderName.toLowerCase()),
+      );
     }
 
     return msgs;

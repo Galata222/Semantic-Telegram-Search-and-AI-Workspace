@@ -1,5 +1,7 @@
 import { useStats } from "../hooks/useStats.js";
 import { useSettings } from "../hooks/useSettings.js";
+import { useExtractorHealth } from "../hooks/useExtractorHealth.js";
+import { useEmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
 import { AI_LEVELS } from "@telegram-search/shared";
 
 const WARN_PCT = 70;
@@ -19,6 +21,8 @@ function fmtBytes(bytes: number): string {
 export function StatusBar(): JSX.Element {
   const { stats } = useStats(15_000);
   const { settings } = useSettings();
+  const health = useExtractorHealth(20_000);
+  const embed = useEmbeddingStatus();
 
   const modeLabel =
     !settings ? "…"
@@ -31,11 +35,16 @@ export function StatusBar(): JSX.Element {
   const isCrit = pct !== null && pct >= CRIT_PCT;
   const barColor = isCrit ? "#E53935" : isWarn ? "#F57C00" : "#2AABEE";
   const showBar = pct !== null && pct > 5;
+  const healthBad = health !== null && !health.ok && health.chatContextFound;
+  const showEmbedPending =
+    settings !== null &&
+    settings.aiLevel >= AI_LEVELS.SEMANTIC_RERANK &&
+    embed.pendingCount > 0;
 
   return (
-    <div style={{ borderTop: "1px solid #F0F2F5", background: "#FAFBFC", flexShrink: 0 }}>
+    <div style={{ borderTop: "1px solid #F0F2F5", background: "#FAFBFC", flexShrink: 0 }} role="status" aria-live="polite">
       {showBar && (
-        <div style={{ height: 2, background: "#E8ECF0", position: "relative" }}>
+        <div style={{ height: 2, background: "#E8ECF0", position: "relative" }} aria-hidden="true">
           <div
             style={{
               position: "absolute", left: 0, top: 0, height: "100%",
@@ -50,10 +59,16 @@ export function StatusBar(): JSX.Element {
         display: "flex", alignItems: "center", justifyContent: "space-between",
         padding: "6px 3%", fontSize: 12, color: "#9AA1A9",
       }}>
-        <span>
+        <span title={health?.reason}>
           {stats
             ? `${stats.totalMessages.toLocaleString()} msgs · ${stats.totalChats} chats`
             : "Loading…"}
+          {healthBad ? " · extractor issue" : ""}
+          {showEmbedPending
+            ? ` · ${embed.pendingCount.toLocaleString()} embedding${embed.pendingCount === 1 ? "" : "s"}`
+            : embed.activated && embed.modelLoading
+              ? " · loading model…"
+              : ""}
         </span>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

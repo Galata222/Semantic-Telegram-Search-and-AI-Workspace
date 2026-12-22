@@ -1,10 +1,19 @@
 import { useState, useEffect } from "react";
-import type { SearchResult, Workspace } from "@telegram-search/core";
+import type { Message, SearchResult, Workspace } from "@telegram-search/core";
+import { highlightTerms, tokenize } from "@telegram-search/core";
 import { WorkspacePicker } from "./WorkspacePicker.js";
 
 interface Props {
   results: SearchResult[];
   isLoading: boolean;
+  query?: string;
+}
+
+/** Prefer word and bigram tokens so CJK/Thai unigrams do not highlight every character. */
+function highlightTokens(query: string): string[] {
+  const tokens = tokenize(query);
+  const longer = tokens.filter((token) => token.length > 1);
+  return longer.length > 0 ? longer : tokens;
 }
 
 const AVATAR_COLORS = [
@@ -51,8 +60,9 @@ function Avatar({ name }: { name: string }): JSX.Element {
   );
 }
 
-export function ResultList({ results, isLoading }: Props): JSX.Element {
+export function ResultList({ results, isLoading, query = "" }: Props): JSX.Element {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const highlightQueryTerms = highlightTokens(query);
 
   useEffect(() => {
     chrome.runtime
@@ -66,8 +76,8 @@ export function ResultList({ results, isLoading }: Props): JSX.Element {
 
   if (isLoading) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 40, gap: 10, color: "#9AA1A9" }}>
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2AABEE" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <div role="status" aria-live="polite" style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 40, gap: 10, color: "#9AA1A9" }}>
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#2AABEE" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
         <span style={{ fontSize: 15 }}>Searching…</span>
@@ -77,8 +87,8 @@ export function ResultList({ results, isLoading }: Props): JSX.Element {
 
   if (results.length === 0) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 40, gap: 10 }}>
-        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#C5C9CE" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <div role="status" style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 40, gap: 10 }}>
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#C5C9CE" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
         <p style={{ margin: 0, fontSize: 15, color: "#9AA1A9", textAlign: "center", maxWidth: 260 }}>
@@ -89,19 +99,64 @@ export function ResultList({ results, isLoading }: Props): JSX.Element {
   }
 
   return (
-    <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
+    <ul style={{ listStyle: "none", padding: 0, margin: 0 }} aria-label="Search results">
       {results.map((r) => (
-        <ResultCard key={r.message.id} result={r} workspaces={workspaces} />
+        <ResultCard key={r.message.id} result={r} workspaces={workspaces} highlightTerms={highlightQueryTerms} />
       ))}
     </ul>
   );
 }
 
-function ResultCard({ result: r, workspaces }: { result: SearchResult; workspaces: Workspace[] }): JSX.Element {
+function ResultCard({
+  result: r,
+  workspaces,
+  highlightTerms: terms,
+}: {
+  result: SearchResult;
+  workspaces: Workspace[];
+  highlightTerms: string[];
+}): JSX.Element {
   const [hovered, setHovered] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [assignedIds, setAssignedIds] = useState<string[]>(r.message.workspaceIds);
+  const [topSuggestion, setTopSuggestion] = useState<{ workspace: Workspace; score: number } | null>(null);
+  const [suggestBusy, setSuggestBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    chrome.runtime
+      .sendMessage({ type: "SUGGEST_WORKSPACES", payload: { messageId: r.message.id } })
+      .then((res: unknown) => {
+        if (cancelled) return;
+        const response = res as { ok: boolean; result?: { workspace: Workspace; score: number }[] };
+        const first = response.ok ? response.result?.[0] : undefined;
+        setTopSuggestion(first && !assignedIds.includes(first.workspace.id) ? first : null);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [r.message.id, assignedIds.join("|")]);
+
+  const acceptSuggestion = async () => {
+    if (!topSuggestion || suggestBusy) return;
+    setSuggestBusy(true);
+    try {
+      await chrome.runtime.sendMessage({
+        type: "ASSIGN_TO_WORKSPACE",
+        payload: { workspaceId: topSuggestion.workspace.id, messageId: r.message.id },
+      });
+      setAssignedIds((prev) =>
+        prev.includes(topSuggestion.workspace.id) ? prev : [...prev, topSuggestion.workspace.id],
+      );
+      setTopSuggestion(null);
+    } catch {
+      // leave chip visible
+    } finally {
+      setSuggestBusy(false);
+    }
+  };
 
   const formattedTime = new Date(r.message.timestamp).toLocaleTimeString(undefined, {
     hour: "2-digit", minute: "2-digit",
@@ -141,7 +196,7 @@ function ResultCard({ result: r, workspaces }: { result: SearchResult; workspace
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetailsOpen(true); }
         }}
-        aria-label={`View details for ${chatName}`}
+        aria-label={`Open result from ${chatName}`}
       >
         <Avatar name={chatName} />
 
@@ -191,7 +246,7 @@ function ResultCard({ result: r, workspaces }: { result: SearchResult; workspace
             WebkitBoxOrient: "vertical",
             overflow: "hidden",
           }}>
-            {preview}
+            <HighlightedText text={preview} terms={terms} />
           </p>
 
           {/* Bottom row: badges + workspace button */}
@@ -217,10 +272,39 @@ function ResultCard({ result: r, workspaces }: { result: SearchResult; workspace
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              {topSuggestion && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void acceptSuggestion();
+                  }}
+                  disabled={suggestBusy}
+                  title={`Suggested workspace (${Math.round(topSuggestion.score * 100)}% similar)`}
+                  aria-label={`Add to workspace ${topSuggestion.workspace.name}`}
+                  style={{
+                    border: "1px solid #F0C36A",
+                    background: "#FFF8E7",
+                    color: "#9A6B00",
+                    borderRadius: 6,
+                    padding: "2px 7px",
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: suggestBusy ? "wait" : "pointer",
+                    maxWidth: 120,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {suggestBusy ? "…" : `+ ${topSuggestion.workspace.name}`}
+                </button>
+              )}
               <div style={{ position: "relative" }}>
                 <button
                   onClick={(e) => { e.stopPropagation(); setPickerOpen((o) => !o); }}
                   title="Save to workspace"
+                  aria-label="Save to workspace"
                   style={{
                     background: pickerOpen ? "#E8F4FB" : "none",
                     border: `1px solid ${pickerOpen ? "#2AABEE" : "#E0E3E7"}`,
@@ -251,7 +335,7 @@ function ResultCard({ result: r, workspaces }: { result: SearchResult; workspace
 
               {hovered && (
                 <span style={{ fontSize: 12, color: "#2AABEE", fontWeight: 500 }}>
-                  Details →
+                  Open →
                 </span>
               )}
             </div>
@@ -280,6 +364,11 @@ function ResultDetailsModal({
   assignedWorkspaces: Workspace[];
   onClose: () => void;
 }): JSX.Element {
+  const [jumpState, setJumpState] = useState<"idle" | "jumping" | "done" | "error">("idle");
+  const [jumpMessage, setJumpMessage] = useState<string | null>(null);
+  const [context, setContext] = useState<Message[]>([]);
+  const [contextLoading, setContextLoading] = useState(true);
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -287,6 +376,63 @@ function ResultDetailsModal({
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, [onClose]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setContextLoading(true);
+    chrome.runtime
+      .sendMessage({
+        type: "GET_MESSAGE_CONTEXT",
+        payload: { messageId: r.message.id, before: 5, after: 5 },
+      })
+      .then((res: unknown) => {
+        if (cancelled) return;
+        const response = res as { ok: boolean; result: { messages: Message[] } };
+        if (response.ok) setContext(response.result.messages);
+      })
+      .catch(() => {
+        if (!cancelled) setContext([r.message]);
+      })
+      .finally(() => {
+        if (!cancelled) setContextLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [r.message]);
+
+  const jumpToTelegram = async (): Promise<void> => {
+    setJumpState("jumping");
+    setJumpMessage(null);
+    try {
+      const raw: unknown = await chrome.runtime.sendMessage({
+        type: "JUMP_TO_MESSAGE",
+        payload: {
+          chatId: r.message.chatId,
+          ...(r.message.nativeId !== undefined && { nativeId: r.message.nativeId }),
+          chatName: r.message.chatName,
+        },
+      });
+      const res = raw as { ok: boolean; result?: { ok: boolean; reason?: string }; error?: string };
+
+      if (!res.ok) {
+        setJumpState("error");
+        setJumpMessage(res.error ?? "Jump failed");
+        return;
+      }
+      const result = res.result;
+      if (result && result.ok === false) {
+        setJumpState("error");
+        setJumpMessage(result.reason ?? "Jump failed");
+        return;
+      }
+      setJumpState("done");
+      setJumpMessage(result?.reason ?? "Opened in Telegram");
+    } catch (err) {
+      setJumpState("error");
+      setJumpMessage(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const chatName = r.message.chatName || "Unknown";
   const fullDate = new Date(r.message.timestamp).toLocaleString(undefined, {
@@ -356,10 +502,38 @@ function ResultDetailsModal({
           </div>
 
           <section>
-            <h3 style={sectionTitleStyle}>Message</h3>
-            <div style={messageTextStyle}>
-              {r.message.text || "(No message text)"}
-            </div>
+            <h3 style={sectionTitleStyle}>Conversation context</h3>
+            {contextLoading ? (
+              <p style={{ margin: 0, fontSize: 13, color: "#9AA1A9" }}>Loading…</p>
+            ) : (
+              <div style={contextListStyle}>
+                {(context.length > 0 ? context : [r.message]).map((msg) => {
+                  const isFocus = msg.id === r.message.id;
+                  return (
+                    <div
+                      key={msg.id}
+                      style={{
+                        ...contextItemStyle,
+                        background: isFocus ? "#E8F4FB" : "#FAFBFC",
+                        borderColor: isFocus ? "#2AABEE" : "#EEF1F4",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginBottom: 2 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: isFocus ? "#2AABEE" : "#555" }}>
+                          {msg.senderName || "Unknown"}
+                        </span>
+                        <span style={{ fontSize: 11, color: "#9AA1A9" }}>
+                          {new Date(msg.timestamp).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 13, color: "#333", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                        {msg.text || "(No message text)"}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
 
           {r.message.attachments.length > 0 && (
@@ -393,6 +567,15 @@ function ResultDetailsModal({
             </section>
           )}
 
+          {jumpMessage && (
+            <p style={{
+              margin: 0,
+              fontSize: 12,
+              color: jumpState === "error" ? "#C62828" : "#2E7D32",
+            }}>
+              {jumpMessage}
+            </p>
+          )}
         </div>
 
         <footer style={modalFooterStyle}>
@@ -403,9 +586,42 @@ function ResultDetailsModal({
           >
             Close
           </button>
+          <button
+            type="button"
+            onClick={() => void jumpToTelegram()}
+            disabled={jumpState === "jumping"}
+            style={primaryButtonStyle}
+          >
+            {jumpState === "jumping" ? "Opening…" : "Open in Telegram"}
+          </button>
         </footer>
       </section>
     </div>
+  );
+}
+
+function HighlightedText({ text, terms }: { text: string; terms: string[] }): JSX.Element {
+  const parts = highlightTerms(text, terms);
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.match ? (
+          <mark
+            key={i}
+            style={{
+              background: "#FFF3B0",
+              color: "inherit",
+              padding: 0,
+              borderRadius: 2,
+            }}
+          >
+            {part.text}
+          </mark>
+        ) : (
+          <span key={i}>{part.text}</span>
+        ),
+      )}
+    </>
   );
 }
 
@@ -551,19 +767,6 @@ const sectionTitleStyle: React.CSSProperties = {
   textTransform: "uppercase",
 };
 
-const messageTextStyle: React.CSSProperties = {
-  margin: 0,
-  padding: 12,
-  background: "#F8FAFC",
-  border: "1px solid #EEF1F4",
-  borderRadius: 8,
-  color: "#202124",
-  fontSize: 14,
-  lineHeight: 1.5,
-  whiteSpace: "pre-wrap",
-  overflowWrap: "anywhere",
-};
-
 const plainListStyle: React.CSSProperties = {
   listStyle: "none",
   padding: 0,
@@ -601,4 +804,29 @@ const secondaryButtonStyle: React.CSSProperties = {
   fontSize: 13,
   fontWeight: 600,
   cursor: "pointer",
+};
+
+const primaryButtonStyle: React.CSSProperties = {
+  border: "none",
+  background: "#2AABEE",
+  color: "#fff",
+  borderRadius: 6,
+  padding: "8px 12px",
+  fontSize: 13,
+  fontWeight: 600,
+  cursor: "pointer",
+};
+
+const contextListStyle: React.CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 6,
+  maxHeight: 280,
+  overflow: "auto",
+};
+
+const contextItemStyle: React.CSSProperties = {
+  padding: "8px 10px",
+  borderRadius: 6,
+  border: "1px solid #EEF1F4",
 };

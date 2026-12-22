@@ -3,21 +3,24 @@ import { IndexerService, tokenize } from "../src/services/IndexerService.js";
 import type { IStorageService } from "../src/interfaces/StorageService.js";
 import type { IEmbeddingQueue } from "../src/interfaces/EmbeddingQueue.js";
 
-const makeStorage = (): IStorageService => ({
-  putMessage: vi.fn().mockResolvedValue(undefined),
-  getMessage: vi.fn().mockResolvedValue(undefined),
-  getMessagesByChatId: vi.fn().mockResolvedValue([]),
-  getAllMessages: vi.fn().mockResolvedValue([]),
-  getChatIds: vi.fn().mockResolvedValue([]),
-  deleteMessage: vi.fn().mockResolvedValue(undefined),
-  hasMessage: vi.fn().mockResolvedValue(false),
-  putFile: vi.fn().mockResolvedValue(undefined),
-  getFile: vi.fn().mockResolvedValue(undefined),
-  getFilesByMessageId: vi.fn().mockResolvedValue([]),
-  archiveOldMessages: vi.fn().mockResolvedValue(0),
-  getUsage: vi.fn().mockResolvedValue({ hotBytes: 0, coldBytes: 0, messageCount: 0, fileCount: 0 }),
-  clearAll: vi.fn().mockResolvedValue(undefined),
-});
+const makeStorage = (): IStorageService =>
+  ({
+    putMessage: vi.fn().mockResolvedValue(undefined),
+    getMessage: vi.fn().mockResolvedValue(undefined),
+    getMessagesByChatId: vi.fn().mockResolvedValue([]),
+    getMessagesByWorkspaceId: vi.fn().mockResolvedValue([]),
+    getAllMessages: vi.fn().mockResolvedValue([]),
+    getChatIds: vi.fn().mockResolvedValue([]),
+    deleteMessage: vi.fn().mockResolvedValue(undefined),
+    hasMessage: vi.fn().mockResolvedValue(false),
+    updateMessageWorkspaces: vi.fn().mockResolvedValue(undefined),
+    putFile: vi.fn().mockResolvedValue(undefined),
+    getFile: vi.fn().mockResolvedValue(undefined),
+    getFilesByMessageId: vi.fn().mockResolvedValue([]),
+    archiveOldMessages: vi.fn().mockResolvedValue(0),
+    getUsage: vi.fn().mockResolvedValue({ hotBytes: 0, coldBytes: 0, messageCount: 0, fileCount: 0 }),
+    clearAll: vi.fn().mockResolvedValue(undefined),
+  }) as unknown as IStorageService;
 
 const makeQueue = (): IEmbeddingQueue => ({
   enqueue: vi.fn().mockResolvedValue(undefined),
@@ -42,8 +45,39 @@ describe("tokenize", () => {
     expect(tokens).toContain("quick");
   });
 
-  it("drops single-character tokens", () => {
+  it("drops single-character latin tokens", () => {
     expect(tokenize("a b c dog")).not.toContain("a");
+  });
+
+  it("keeps accented and non-Latin words", () => {
+    expect(tokenize("Café naïve")).toEqual(["café", "naïve"]);
+    expect(tokenize("Привет мир")).toEqual(["привет", "мир"]);
+    expect(tokenize("مرحبا بالعالم")).toEqual(["مرحبا", "بالعالم"]);
+  });
+
+  it("normalizes compatibility characters and Arabic spelling variants", () => {
+    expect(tokenize("Ｈｅｌｌｏ")).toEqual(["hello"]);
+    expect(tokenize("أحمد")).toEqual(tokenize("احمد"));
+    expect(tokenize("مدرسة")).toEqual(tokenize("مدرسه"));
+  });
+
+  it("keeps words that use combining marks", () => {
+    expect(tokenize("नमस्ते दुनिया")).toEqual(["नमस्ते", "दुनिया"]);
+  });
+
+  it("emits CJK unigrams and bigrams", () => {
+    const tokens = tokenize("内容总结");
+    expect(tokens).toContain("内");
+    expect(tokens).toContain("容");
+    expect(tokens).toContain("内容");
+    expect(tokens).toContain("总结");
+  });
+
+  it("emits Thai unigrams and bigrams", () => {
+    const tokens = tokenize("สวัสดี");
+    expect(tokens).toContain("ส");
+    expect(tokens).toContain("สว");
+    expect(tokens).toContain("ดี");
   });
 });
 

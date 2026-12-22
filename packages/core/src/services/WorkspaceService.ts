@@ -40,6 +40,15 @@ export class WorkspaceService implements IWorkspaceService {
     return workspace;
   }
 
+  async restoreWorkspace(workspace: Workspace): Promise<Workspace> {
+    await this.adapter.storage.set(wsKey(workspace.id), workspace);
+    const list = await this._getList();
+    if (!list.includes(workspace.id)) {
+      await this.adapter.storage.set(WS_LIST_KEY, [...list, workspace.id]);
+    }
+    return workspace;
+  }
+
   async updateWorkspace(id: string, patch: Partial<CreateWorkspaceInput>): Promise<Workspace> {
     const ws = await this.getWorkspace(id);
     if (!ws) throw new Error(`Workspace ${id} not found`);

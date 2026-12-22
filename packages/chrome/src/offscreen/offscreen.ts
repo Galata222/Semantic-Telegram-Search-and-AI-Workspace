@@ -10,6 +10,74 @@
 // ── Static import so env is available immediately at module level ─────────────
 import { pipeline as createPipeline, env } from "@huggingface/transformers";
 
+/**
+ * Chrome on Windows ignores WebGPU `powerPreference` and logs a console warning
+ * that chrome://extensions Errors records. ONNX Runtime always includes that
+ * key when it calls `requestAdapter()`, even if the value is unset, and Chrome
+ * warns whenever the key is present. Strip it on Windows before the browser
+ * sees the call. WebGPU itself stays enabled; the hint has no effect here.
+ */
+type RequestAdapter = (
+  this: unknown,
+  options?: Record<string, unknown>,
+) => Promise<unknown>;
+
+function withoutPowerPreference(
+  options: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (options === undefined || !Object.prototype.hasOwnProperty.call(options, "powerPreference")) {
+    return options;
+  }
+  const rest: Record<string, unknown> = { ...options };
+  delete rest.powerPreference;
+  return rest;
+}
+
+function suppressWindowsWebGpuPowerPreferenceWarning(): void {
+  if (typeof navigator === "undefined" || !/Windows/i.test(navigator.userAgent)) return;
+
+  const gpu = (navigator as Navigator & { gpu?: { requestAdapter?: RequestAdapter } }).gpu;
+  if (!gpu || typeof gpu.requestAdapter !== "function") return;
+
+  const prototype: unknown = Object.getPrototypeOf(gpu);
+  const prototypeAdapter =
+    prototype !== null &&
+    typeof prototype === "object" &&
+    "requestAdapter" in prototype &&
+    typeof (prototype as { requestAdapter?: unknown }).requestAdapter === "function"
+      ? (prototype as { requestAdapter: RequestAdapter })
+      : null;
+  const target = prototypeAdapter ?? gpu;
+  const original = target.requestAdapter;
+  if (typeof original !== "function") return;
+
+  const wrapped: RequestAdapter = function (options) {
+    return original.call(this, withoutPowerPreference(options));
+  };
+
+  try {
+    Object.defineProperty(target, "requestAdapter", {
+      configurable: true,
+      writable: true,
+      value: wrapped,
+    });
+  } catch {
+    try {
+      target.requestAdapter = wrapped;
+    } catch {
+      // Host object rejected the patch. The warning is harmless if it remains.
+    }
+  }
+}
+
+suppressWindowsWebGpuPowerPreferenceWarning();
+
+// Transformers.js sets this to "high-performance" at import time. Leaving it
+// set makes ONNX pass the ignored option through on every adapter request.
+if (env.backends.onnx.webgpu && "powerPreference" in env.backends.onnx.webgpu) {
+  delete (env.backends.onnx.webgpu as { powerPreference?: string }).powerPreference;
+}
+
 // Disable threading and proxy workers.
 // Extension pages cannot use SharedArrayBuffer (requires COOP/COEP headers)
 // and Chrome MV3 CSP blocks blob: worker scripts. Only applies to the WASM
@@ -30,7 +98,7 @@ const isWebGpuAvailable = typeof navigator !== "undefined" && "gpu" in navigator
 
 // ── Pipeline singleton ────────────────────────────────────────────────────────
 
-const MODEL_ID = "Xenova/all-MiniLM-L6-v2";
+const MODEL_ID = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
 const MAX_CHARS = 2_000;
 const PORT_NAME = "tgs-embedding-offscreen";
 
@@ -63,16 +131,20 @@ function safePost(port: chrome.runtime.Port, message: object): void {
  */
 async function loadPipeline(): Promise<EmbedFn> {
   if (isWebGpuAvailable) {
-    try {
-      const pipe = await createPipeline("feature-extraction", MODEL_ID, {
-        device: "webgpu",
-        dtype: "fp32",
-      });
-      _device = "webgpu";
-      console.info("[offscreen] Embedding model running on WebGPU");
-      return pipe as unknown as EmbedFn;
-    } catch (err) {
-      console.warn("[offscreen] WebGPU pipeline init failed, falling back to WASM:", err);
+    // Quantized weights keep the multilingual model download near 120 MB.
+    // fp16 is the fallback when the GPU backend rejects the quantized graph.
+    for (const dtype of ["q8", "fp16"] as const) {
+      try {
+        const pipe = await createPipeline("feature-extraction", MODEL_ID, {
+          device: "webgpu",
+          dtype,
+        });
+        _device = "webgpu";
+        console.info(`[offscreen] Embedding model running on WebGPU (${dtype})`);
+        return pipe as unknown as EmbedFn;
+      } catch (err) {
+        console.warn(`[offscreen] WebGPU pipeline init failed for ${dtype}:`, err);
+      }
     }
   }
 

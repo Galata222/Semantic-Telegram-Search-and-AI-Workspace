@@ -5,6 +5,9 @@ import type { Message } from "../models/Message.js";
 import { categorizeFile, type IndexedFile } from "../models/IndexedFile.js";
 import { stableMessageId, IndexingError } from "@telegram-search/shared";
 
+/** Bump when tokenize() changes so stored token bags can be rebuilt. */
+export const TOKENIZER_VERSION = 2;
+
 const STOP_WORDS = new Set([
   "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
   "of", "with", "by", "is", "it", "this", "that", "was", "are", "be",
@@ -14,12 +17,51 @@ const STOP_WORDS = new Set([
   "just", "will", "also", "what", "who", "get", "been", "were", "now",
 ]);
 
+/**
+ * Scripts usually written without spaces. Character unigrams and bigrams
+ * make substring search work for these languages.
+ */
+const UNSEGMENTED_CHAR =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const TOKEN_PARTS =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+|[\p{L}\p{M}\p{N}_]+/gu;
+
+const ARABIC_DIACRITICS = /[\u064B-\u065F\u0670]/g;
+
+/**
+ * BM25 tokenizer with a multilingual path:
+ * - NFKC, then letter/number words, including combining marks
+ * - Arabic letter folding so common spelling variants match
+ * - Unsegmented scripts: character unigrams + bigrams
+ */
 export function tokenize(text: string): string[] {
+  const normalized = normalizeForSearch(text);
+  const tokens: string[] = [];
+  const parts = normalized.match(TOKEN_PARTS) ?? [];
+
+  for (const part of parts) {
+    if (UNSEGMENTED_CHAR.test(part)) {
+      for (let i = 0; i < part.length; i++) {
+        tokens.push(part[i]!);
+        if (i + 1 < part.length) tokens.push(part.slice(i, i + 2));
+      }
+    } else if (part.length > 1 && !STOP_WORDS.has(part)) {
+      tokens.push(part);
+    }
+  }
+
+  return tokens;
+}
+
+export function normalizeForSearch(text: string): string {
   return text
+    .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\w\s]/gu, " ")
-    .split(/\s+/)
-    .filter((t) => t.length > 1 && !STOP_WORDS.has(t));
+    .replace(/\u0640/g, "")
+    .replace(ARABIC_DIACRITICS, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه");
 }
 
 export class IndexerService implements IIndexerService {

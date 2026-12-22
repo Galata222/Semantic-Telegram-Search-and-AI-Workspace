@@ -1,11 +1,15 @@
 import { registerHandler } from "./message-router.js";
 import { getContainer } from "../services/container.js";
 import { getSettings, updateSettings } from "../storage/settings-store.js";
+import { ensureSearchIndexMigrated } from "../services/search-index-migration.js";
 import { createLogger, AI_LEVELS } from "@telegram-search/shared";
 import type { SearchOptions, CreateWorkspaceInput, Summary, Message, Workspace } from "@telegram-search/core";
 import type { ParsedMessage } from "../content-scripts/extractor/types.js";
 import type { Settings } from "../storage/settings-store.js";
+import type { DeepIndexProgress } from "../content-scripts/deep-index.js";
+import type { ExtractorHealth } from "../content-scripts/health.js";
 import * as googleAuth from "../services/googleAuth.js";
+import { sendToTelegramTab, sendToTelegramTabQuiet } from "./telegram-tabs.js";
 
 const SUMMARIES_KEY = "tgs:summaries";
 
@@ -20,6 +24,19 @@ async function writeSummaries(list: Summary[]): Promise<void> {
 
 const log = createLogger("handlers");
 
+const IDLE_DEEP_INDEX: DeepIndexProgress = {
+  status: "idle",
+  chatId: null,
+  chatName: null,
+  rounds: 0,
+  batchesSent: 0,
+  messagesSeen: 0,
+};
+
+let deepIndexStatus: DeepIndexProgress = { ...IDLE_DEEP_INDEX };
+let extractorHealth: ExtractorHealth | null = null;
+let importCancelRequested = false;
+
 export function initHandlers(): void {
   const c = getContainer();
 
@@ -33,13 +50,15 @@ export function initHandlers(): void {
   // ── Indexing ───────────────────────────────────────────────────────────────
 
   registerHandler("INDEX_BATCH", async (payload) => {
-    const { messages } = payload as { messages: ParsedMessage[] };
+    const { messages, force } = payload as { messages: ParsedMessage[]; force?: boolean };
     if (!messages?.length) return { added: 0, skipped: 0 };
     const settings = await getSettings();
-    if (!settings.indexingEnabled) return { added: 0, skipped: 0 };
+    // `force` is used by explicit "Index open chat" so it still works when
+    // passive live indexing is paused.
+    if (!force && !settings.indexingEnabled) return { added: 0, skipped: 0 };
 
     let scoped = messages;
-    if (settings.indexingScope === "active-chats") {
+    if (!force && settings.indexingScope === "active-chats") {
       // Cap the RANGE of chats indexed, not updates to chats already tracked:
       // brand-new chats are skipped, but chats that already have at least one
       // indexed message keep receiving new ones regardless of scope.
@@ -51,7 +70,7 @@ export function initHandlers(): void {
     }
     if (scoped.length === 0) return { added: 0, skipped: messages.length };
 
-    log.debug(`Indexing batch of ${scoped.length}`);
+    log.debug(`Indexing batch of ${scoped.length}${force ? " (forced)" : ""}`);
     return c.indexer.indexBatch(scoped);
   });
 
@@ -88,6 +107,7 @@ export function initHandlers(): void {
   // ── Search ─────────────────────────────────────────────────────────────────
 
   registerHandler("SEARCH", async (payload) => {
+    await ensureSearchIndexMigrated();
     const options = payload as SearchOptions;
     log.debug(`Search: "${options.query}"`);
 
@@ -114,6 +134,10 @@ export function initHandlers(): void {
 
   registerHandler("GET_CHATS", async () => {
     return c.store.getChatInfos();
+  });
+
+  registerHandler("GET_SENDERS", async () => {
+    return c.store.getSenderNames();
   });
 
   // ── Workspaces ─────────────────────────────────────────────────────────────
@@ -181,17 +205,40 @@ export function initHandlers(): void {
 
   registerHandler("IMPORT_EXPORT", async (payload) => {
     const { jsonData } = payload as { jsonData: string };
-    log.info("Starting Telegram Desktop export import");
+    log.info("Starting import (Telegram Desktop export or extension backup)");
+    importCancelRequested = false;
+    // Keep the ephemeral MV3 SW alive during long imports.
+    void chrome.alarms.create("keepalive", { periodInMinutes: 1 });
 
-    const result = await c.importer.importExportFile(jsonData, (progress) => {
-      // Broadcast progress to any open side panels
-      void chrome.runtime
-        .sendMessage({ type: "IMPORT_PROGRESS", payload: progress })
-        .catch(() => {});
-    });
+    try {
+      const result = await c.importer.importExportFile(
+        jsonData,
+        (progress) => {
+          void chrome.runtime
+            .sendMessage({ type: "IMPORT_PROGRESS", payload: progress })
+            .catch(() => {});
+        },
+        {
+          restoreWorkspace: (ws) => c.workspace.restoreWorkspace(ws).then(() => undefined),
+          shouldCancel: () => importCancelRequested,
+        },
+      );
 
-    log.info(`Import complete: +${result.added} added, ${result.skipped} skipped`);
-    return result;
+      log.info(
+        `Import ${result.cancelled ? "cancelled" : "complete"}: +${result.added} added, ${result.skipped} skipped` +
+          (result.workspacesRestored ? `, ${result.workspacesRestored} workspaces` : ""),
+      );
+      return result;
+    } finally {
+      importCancelRequested = false;
+      void chrome.alarms.clear("keepalive");
+    }
+  });
+
+  registerHandler("CANCEL_IMPORT", () => {
+    importCancelRequested = true;
+    log.info("Import cancel requested");
+    return { ok: true };
   });
 
   // ── Summaries ──────────────────────────────────────────────────────────────
@@ -204,6 +251,31 @@ export function initHandlers(): void {
   registerHandler("SUMMARIZE_WORKSPACE", async (payload) => {
     const { workspaceId, hint } = payload as { workspaceId: string; hint?: string };
     return c.summary.summarizeWorkspace(workspaceId, hint);
+  });
+
+  registerHandler("ASK_RAG", async (payload) => {
+    await ensureSearchIndexMigrated();
+    const { question, filters, limit } = payload as {
+      question: string;
+      filters?: SearchOptions["filters"];
+      limit?: number;
+    };
+    const settings = await getSettings();
+    let queryVector: number[] | undefined;
+    if (settings.aiLevel >= AI_LEVELS.SEMANTIC_RERANK && c.embeddingProvider?.isReady) {
+      try {
+        const vectors = await c.embeddingProvider.embed([question]);
+        queryVector = vectors[0];
+      } catch (err) {
+        log.warn("RAG query embedding failed, using lexical retrieval:", err);
+      }
+    }
+    return c.rag.answer(question, {
+      ...(filters !== undefined && { filters }),
+      ...(limit !== undefined && { limit }),
+      aiLevel: settings.aiLevel,
+      ...(queryVector !== undefined && { queryVector }),
+    });
   });
 
   registerHandler("SAVE_SUMMARY", async (payload) => {
@@ -243,14 +315,8 @@ export function initHandlers(): void {
 
   registerHandler("GOOGLE_SIGN_OUT", async () => {
     await googleAuth.signOut();
-    // Level 2/3 search requires sign-in — drop back to lexical-only so
-    // search behavior matches what the (now signed-out) UI shows as available.
-    const current = await getSettings();
-    const patch: Partial<Settings> =
-      current.aiLevel > AI_LEVELS.LEXICAL
-        ? { googleAccount: null, aiLevel: AI_LEVELS.LEXICAL }
-        : { googleAccount: null };
-    return updateSettings(patch);
+    // Local L2/L3 and summaries do not depend on Google — keep aiLevel as-is.
+    return updateSettings({ googleAccount: null });
   });
 
   // ── Settings ───────────────────────────────────────────────────────────────
@@ -267,6 +333,7 @@ export function initHandlers(): void {
 
     // Activate embedding pipeline when user selects Level 2+
     if (patch.aiLevel !== undefined && patch.aiLevel >= AI_LEVELS.SEMANTIC_RERANK) {
+      await ensureSearchIndexMigrated();
       c.activateEmbeddings();
       // Queue all existing messages that don't have an embedding yet (background priority)
       void backfillEmbeddings();
@@ -284,6 +351,90 @@ export function initHandlers(): void {
       device: c.embeddingProvider?.device ?? null,
       pendingCount: await c.embeddingQueue.getPendingCount(),
     };
+  });
+
+  // ── Jump / context / deep index / extractor health ─────────────────────────
+
+  registerHandler("JUMP_TO_MESSAGE", async (payload) => {
+    const { chatId, nativeId } = payload as { chatId: string; nativeId?: string };
+    if (!chatId) throw new Error("chatId is required");
+    log.info(`Jump to chat=${chatId} nativeId=${nativeId ?? "(none)"}`);
+    return sendToTelegramTab({
+      type: "JUMP_TO_MESSAGE",
+      payload: { chatId, ...(nativeId !== undefined && { nativeId }) },
+    });
+  });
+
+  registerHandler("GET_MESSAGE_CONTEXT", async (payload) => {
+    const { messageId, before = 5, after = 5 } = payload as {
+      messageId: string;
+      before?: number;
+      after?: number;
+    };
+    const focus = await c.store.getMessage(messageId);
+    if (!focus) return { focusId: messageId, messages: [] as Message[] };
+
+    const chatMsgs = (await c.store.getMessagesByChatId(focus.chatId))
+      .slice()
+      .sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id));
+    const idx = chatMsgs.findIndex((m) => m.id === messageId);
+    if (idx < 0) return { focusId: messageId, messages: [focus] };
+
+    const start = Math.max(0, idx - Math.max(0, before));
+    const end = Math.min(chatMsgs.length, idx + Math.max(0, after) + 1);
+    return { focusId: messageId, messages: chatMsgs.slice(start, end) };
+  });
+
+  registerHandler("START_DEEP_INDEX", async () => {
+    deepIndexStatus = {
+      ...IDLE_DEEP_INDEX,
+      status: "running",
+    };
+    await sendToTelegramTab({ type: "START_DEEP_INDEX" });
+    return deepIndexStatus;
+  });
+
+  registerHandler("STOP_DEEP_INDEX", async () => {
+    try {
+      const progress = await sendToTelegramTabQuiet<DeepIndexProgress>({ type: "STOP_DEEP_INDEX" });
+      deepIndexStatus = { ...progress, status: progress.status === "running" ? "cancelled" : progress.status };
+    } catch {
+      deepIndexStatus = { ...deepIndexStatus, status: "cancelled" };
+    }
+    return deepIndexStatus;
+  });
+
+  registerHandler("GET_DEEP_INDEX_STATUS", () => deepIndexStatus);
+
+  registerHandler("DEEP_INDEX_PROGRESS", (payload) => {
+    deepIndexStatus = payload as DeepIndexProgress;
+    return { ok: true };
+  });
+
+  registerHandler("EXTRACTOR_HEALTH", (payload) => {
+    extractorHealth = payload as ExtractorHealth;
+    return { ok: true };
+  });
+
+  registerHandler("GET_EXTRACTOR_HEALTH", async () => {
+    // Prefer a live probe when a Telegram tab is available; fall back to last report.
+    // Do not focus the tab — this is polled from the side panel.
+    try {
+      const live = await sendToTelegramTabQuiet<ExtractorHealth>({ type: "GET_EXTRACTOR_HEALTH" });
+      extractorHealth = live;
+      return live;
+    } catch {
+      return (
+        extractorHealth ?? {
+          ok: false,
+          reason: "Open Telegram Web to check extractor health",
+          chatRootFound: false,
+          chatContextFound: false,
+          bubblesFound: 0,
+          checkedAt: Date.now(),
+        }
+      );
+    }
   });
 
   log.info("All handlers registered");
@@ -309,7 +460,7 @@ interface ExportPayload {
   workspaces: Workspace[];
 }
 
-/** Shared by the local file export and the Drive backup — same portable format either way. */
+/** Portable local backup format (messages + workspaces). Embeddings/tokens are regenerated on import. */
 async function buildExportJson(): Promise<string> {
   const c = getContainer();
   const [messages, workspaces, chatIds] = await Promise.all([

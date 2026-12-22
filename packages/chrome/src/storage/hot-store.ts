@@ -24,11 +24,52 @@ export class HotStore implements IStorageService {
   }
 
   async putMessage(message: Message): Promise<void> {
+    const hot = await db.messages.get(message.id);
+    if (hot) {
+      await db.messages.put(message);
+      return;
+    }
+
+    await this.ensureColdArchive();
+    const archived = await db.archivedIds.get(message.id);
+    if (archived) {
+      await this.coldArchive.replaceMessage(message);
+      return;
+    }
+
     await db.messages.put(message);
   }
 
+  /** Write many messages, rewriting each cold chunk at most once. */
+  async putMessages(messages: Message[]): Promise<void> {
+    if (messages.length === 0) return;
+
+    const ids = messages.map((message) => message.id);
+    const hotIds = await idsPresent(db.messages, ids);
+    const hot = messages.filter((message) => hotIds.has(message.id));
+    const rest = messages.filter((message) => !hotIds.has(message.id));
+
+    if (hot.length > 0) await db.messages.bulkPut(hot);
+    if (rest.length === 0) return;
+
+    await this.ensureColdArchive();
+    const archivedIds = await idsPresent(db.archivedIds, rest.map((message) => message.id));
+    const archived = rest.filter((message) => archivedIds.has(message.id));
+    const fresh = rest.filter((message) => !archivedIds.has(message.id));
+
+    if (archived.length > 0) await this.coldArchive.replaceMessages(archived);
+    if (fresh.length > 0) await db.messages.bulkPut(fresh);
+  }
+
   async getMessage(id: string): Promise<Message | undefined> {
-    return db.messages.get(id);
+    const hot = await db.messages.get(id);
+    if (hot) return hot;
+
+    await this.ensureColdArchive();
+    const record = await db.archivedIds.get(id);
+    if (!record) return undefined;
+    const messages = await this.coldArchive.retrieveChunk(record.chunkId);
+    return messages.find((message) => message.id === id);
   }
 
   async getMessagesByChatId(chatId: string): Promise<Message[]> {
@@ -215,8 +256,35 @@ export class HotStore implements IStorageService {
       db.files.clear(),
       db.coldChunks.clear(),
       db.archivedIds.clear(),
+      db.embeddingJobs.clear(),
     ]);
   }
+
+  /** Distinct sender display names present in the hot index (for search filters). */
+  async getSenderNames(limit = 200): Promise<string[]> {
+    const msgs = await db.messages.limit(20_000).toArray();
+    const names = new Set<string>();
+    for (const m of msgs) {
+      const name = m.senderName?.trim();
+      if (name) names.add(name);
+      if (names.size >= limit) break;
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }
+}
+
+const ID_LOOKUP_BATCH = 500;
+
+async function idsPresent(
+  table: { where: (index: string) => { anyOf: (keys: string[]) => { primaryKeys: () => Promise<unknown[]> } } },
+  ids: string[],
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  for (let i = 0; i < ids.length; i += ID_LOOKUP_BATCH) {
+    const keys = await table.where("id").anyOf(ids.slice(i, i + ID_LOOKUP_BATCH)).primaryKeys();
+    for (const key of keys) found.add(String(key));
+  }
+  return found;
 }
 
 /** Merge hot + cold results, preferring the hot copy when a message exists in both (pre-fix duplicates). */

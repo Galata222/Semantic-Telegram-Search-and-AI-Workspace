@@ -9,6 +9,8 @@ export interface CreateWorkspaceInput {
 
 export interface IWorkspaceService {
   createWorkspace(input: CreateWorkspaceInput): Promise<Workspace>;
+  /** Upsert a workspace with a stable id (used by backup restore). */
+  restoreWorkspace(workspace: Workspace): Promise<Workspace>;
   updateWorkspace(id: string, patch: Partial<CreateWorkspaceInput>): Promise<Workspace>;
   deleteWorkspace(id: string): Promise<void>;
   getWorkspace(id: string): Promise<Workspace | undefined>;

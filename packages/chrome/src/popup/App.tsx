@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 import { SearchBar } from "./components/SearchBar.js";
 import { SearchFilters } from "./components/SearchFilters.js";
 import { ResultList } from "./components/ResultList.js";
+import { IndexChatBar } from "./components/IndexChatBar.js";
+import { AskPanel } from "./components/AskPanel.js";
 import { WorkspacePanel } from "./components/WorkspacePanel.js";
 import { ImportPanel } from "./components/ImportPanel.js";
 import { SettingsPanel } from "./components/SettingsPanel.js";
@@ -10,6 +12,7 @@ import { StatusBar } from "./components/StatusBar.js";
 import { OnboardingFlow } from "./components/OnboardingFlow.js";
 import { useSearch } from "./hooks/useSearch.js";
 import { useStats } from "./hooks/useStats.js";
+import { useExtractorHealth } from "./hooks/useExtractorHealth.js";
 import type { Settings } from "../storage/settings-store.js";
 import { startBatteryReporting } from "../storage/battery-store.js";
 
@@ -42,9 +45,16 @@ export function App(): JSX.Element {
   const [tab, setTab] = useState<Tab>("search");
   const { query, setQuery, results, isSearching, totalFound, durationMs, filters, setFilters, activeFilterCount } = useSearch();
   const { stats: storageStats } = useStats(30_000);
+  const extractorHealth = useExtractorHealth();
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [healthDismissed, setHealthDismissed] = useState(false);
   const storagePct = storagePctApp(storageStats?.usageBytes, storageStats?.quotaBytes);
   const showCritBanner = !bannerDismissed && storagePct !== null && storagePct >= CRIT_PCT;
+  const showHealthBanner =
+    !healthDismissed &&
+    extractorHealth !== null &&
+    !extractorHealth.ok &&
+    extractorHealth.chatRootFound === false;
 
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
 
@@ -101,7 +111,7 @@ export function App(): JSX.Element {
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 3% 8px" }}>
           <PaperPlaneIcon />
           <h1 style={{ margin: 0, fontSize: 19, fontWeight: 600, color: "#fff", letterSpacing: 0.2 }}>
-            Semantic Search
+            ChatSearch
           </h1>
         </div>
 
@@ -159,6 +169,24 @@ export function App(): JSX.Element {
         </div>
       )}
 
+      {showHealthBanner && (
+        <div style={{
+          display: "flex", justifyContent: "space-between", alignItems: "center",
+          padding: "6px 3%", background: "#FFF8E1",
+          borderBottom: "1px solid #FFE082", fontSize: 12, color: "#E65100",
+          flexShrink: 0,
+        }}>
+          <span>{extractorHealth?.reason ?? "Telegram layout not recognized"}</span>
+          <button
+            onClick={() => setHealthDismissed(true)}
+            style={{ background: "none", border: "none", cursor: "pointer", color: "#FFA000", fontSize: 18, padding: "0 0 0 8px", lineHeight: 1 }}
+            aria-label="Dismiss"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* Fixed search controls — only visible on the search tab */}
       {tab === "search" && (
         <div style={{ flexShrink: 0, padding: "8px 3% 4px", borderBottom: "1px solid #F0F2F5", background: "#fff" }}>
@@ -168,6 +196,8 @@ export function App(): JSX.Element {
             onChange={setFilters}
             activeCount={activeFilterCount}
           />
+          <IndexChatBar />
+          <AskPanel />
           {results.length > 0 && (
             <div style={{ fontSize: 13, color: "#a0a0a0", marginTop: 5, paddingLeft: 2 }}>
               {totalFound} results · {durationMs}ms
@@ -178,7 +208,7 @@ export function App(): JSX.Element {
 
       {/* Scrollable content */}
       <main style={{ flex: 1, overflow: "auto" }}>
-        {tab === "search" && <ResultList results={results} isLoading={isSearching} />}
+        {tab === "search" && <ResultList results={results} isLoading={isSearching} query={query} />}
         {tab === "workspaces" && <div style={{ padding: "12px 3%" }}><WorkspacePanel /></div>}
         {tab === "ai" && <div style={{ padding: "12px 3%" }}><SummaryPanel /></div>}
         {tab === "import" && <div style={{ padding: "12px 3%" }}><ImportPanel /></div>}

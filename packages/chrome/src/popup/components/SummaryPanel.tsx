@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import type { Workspace, Summary } from "@telegram-search/core";
 import { useSummary } from "../hooks/useSummary.js";
 import { useSettings } from "../hooks/useSettings.js";
-import { SignInGate } from "./SignInGate.js";
 
 export function SummaryPanel(): JSX.Element {
   const {
@@ -10,7 +9,7 @@ export function SummaryPanel(): JSX.Element {
     generateChat, generateWorkspace, save, discard, remove,
     regenerate, editSummary,
   } = useSummary();
-  const { settings, setSettings } = useSettings();
+  const { settings } = useSettings();
 
   const [chats, setChats] = useState<{ id: string; name: string }[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -57,10 +56,6 @@ export function SummaryPanel(): JSX.Element {
 
   if (!settings) {
     return <p style={mutedStyle}>Loading…</p>;
-  }
-
-  if (!settings.googleAccount) {
-    return <SignInGate feature="AI summaries" onSettingsChange={setSettings} />;
   }
 
   return (

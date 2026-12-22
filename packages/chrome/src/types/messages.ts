@@ -24,10 +24,13 @@ export type ExtensionMessage =
   | { type: "GET_WORKSPACE_MESSAGES"; payload: { workspaceId: string } }
   | { type: "SUGGEST_WORKSPACES"; payload: { messageId: string } }
   | { type: "IMPORT_EXPORT"; payload: { jsonData: string } }
+  | { type: "CANCEL_IMPORT" }
   | { type: "IMPORT_PROGRESS_SUBSCRIBE" }
+  | { type: "ASK_RAG"; payload: { question: string; filters?: SearchOptions["filters"]; limit?: number } }
   | { type: "GET_STATS" }
   | { type: "GET_CHAT_IDS" }
   | { type: "GET_CHATS" }
+  | { type: "GET_SENDERS" }
   | { type: "DELETE_CHAT_INDEX"; payload: { chatId: string } }
   | { type: "DELETE_WORKSPACE_INDEX"; payload: { workspaceId: string } }
   | { type: "CLEAR_ALL_DATA" }
@@ -42,7 +45,15 @@ export type ExtensionMessage =
   | { type: "GET_EMBEDDING_STATUS" }
   | { type: "BATTERY_UPDATED" }
   | { type: "GOOGLE_SIGN_IN" }
-  | { type: "GOOGLE_SIGN_OUT" };
+  | { type: "GOOGLE_SIGN_OUT" }
+  | { type: "JUMP_TO_MESSAGE"; payload: { chatId: string; nativeId?: string; chatName?: string } }
+  | { type: "GET_MESSAGE_CONTEXT"; payload: { messageId: string; before?: number; after?: number } }
+  | { type: "START_DEEP_INDEX" }
+  | { type: "STOP_DEEP_INDEX" }
+  | { type: "GET_DEEP_INDEX_STATUS" }
+  | { type: "DEEP_INDEX_PROGRESS"; payload: import("../content-scripts/deep-index.js").DeepIndexProgress }
+  | { type: "GET_EXTRACTOR_HEALTH" }
+  | { type: "EXTRACTOR_HEALTH"; payload: import("../content-scripts/health.js").ExtractorHealth };
 
 export type ExtensionResponse<T = unknown> =
   | { ok: true; result: T }

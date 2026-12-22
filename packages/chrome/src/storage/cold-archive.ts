@@ -95,6 +95,50 @@ export class ColdArchive {
    * the remainder (or deletes the chunk outright if it was the last message in it).
    * No-op if the id isn't archived.
    */
+  /** Rewrite one archived message in its encrypted chunk. Returns false if the id is not archived. */
+  async replaceMessage(message: Message): Promise<boolean> {
+    const updated = await this.replaceMessages([message]);
+    return updated > 0;
+  }
+
+  /**
+   * Rewrite archived messages in place, decrypting each owning chunk once.
+   * Returns how many archived messages were updated.
+   */
+  async replaceMessages(updates: Message[]): Promise<number> {
+    if (updates.length === 0) return 0;
+
+    const byId = new Map(updates.map((message) => [message.id, message]));
+    const ids = [...byId.keys()];
+    const records = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      records.push(...await db.archivedIds.where("id").anyOf(ids.slice(i, i + 500)).toArray());
+    }
+    if (records.length === 0) return 0;
+
+    const idsByChunk = new Map<string, Set<string>>();
+    for (const record of records) {
+      const chunkIds = idsByChunk.get(record.chunkId) ?? new Set<string>();
+      chunkIds.add(record.id);
+      idsByChunk.set(record.chunkId, chunkIds);
+    }
+
+    let updated = 0;
+    for (const [chunkId, messageIds] of idsByChunk) {
+      const messages = await this.retrieveChunk(chunkId);
+      let changed = false;
+      const next = messages.map((item) => {
+        const replacement = messageIds.has(item.id) ? byId.get(item.id) : undefined;
+        if (!replacement) return item;
+        changed = true;
+        updated++;
+        return replacement;
+      });
+      if (changed) await this.archiveMessages(next, chunkId);
+    }
+    return updated;
+  }
+
   async deleteMessage(id: string): Promise<void> {
     const record = await db.archivedIds.get(id);
     if (!record) return;

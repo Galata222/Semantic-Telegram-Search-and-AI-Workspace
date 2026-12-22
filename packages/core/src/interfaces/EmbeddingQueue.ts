@@ -4,6 +4,13 @@ export interface EmbeddingJob {
   readonly priority: "high" | "normal" | "background";
 }
 
+/** Optional durable store so pending jobs survive MV3 service-worker restarts. */
+export interface EmbeddingQueuePersistence {
+  load(): Promise<EmbeddingJob[]>;
+  /** Replace the full durable snapshot of pending jobs. */
+  saveAll(jobs: EmbeddingJob[]): Promise<void>;
+}
+
 export interface IEmbeddingQueue {
   /**
    * Enqueue text for embedding. Heavy work runs during idle time
@@ -18,4 +25,7 @@ export interface IEmbeddingQueue {
 
   pause(): void;
   resume(): void;
+
+  /** Attach persistence and hydrate any previously saved jobs. */
+  setPersistence?(persistence: EmbeddingQueuePersistence): Promise<void>;
 }

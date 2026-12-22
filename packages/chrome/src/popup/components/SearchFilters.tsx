@@ -27,6 +27,7 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
   const [open, setOpen] = useState(false);
   const [chats, setChats] = useState<ChatInfo[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [senders, setSenders] = useState<string[]>([]);
   const [chatSearch, setChatSearch] = useState("");
 
   useEffect(() => {
@@ -45,12 +46,27 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
         if (r.ok) setWorkspaces(r.result);
       })
       .catch(() => {});
+
+    chrome.runtime
+      .sendMessage({ type: "GET_SENDERS" })
+      .then((res: unknown) => {
+        const r = res as { ok: boolean; result: string[] };
+        if (r.ok) setSenders(r.result);
+      })
+      .catch(() => {});
   }, []);
 
   const set = (patch: Partial<SearchFilterState>) => onChange({ ...filters, ...patch });
 
   const clearAll = () =>
-    onChange({ chatIds: [], workspaceIds: [], messageTypes: [], dateFrom: undefined, dateTo: undefined });
+    onChange({
+      chatIds: [],
+      workspaceIds: [],
+      messageTypes: [],
+      senderNames: [],
+      dateFrom: undefined,
+      dateTo: undefined,
+    });
 
   const toggleType = (type: string) => {
     const next = filters.messageTypes.includes(type)
@@ -77,12 +93,24 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
     set({ workspaceIds: next });
   };
 
+  const toggleSender = (name: string) => {
+    const next = filters.senderNames.includes(name)
+      ? filters.senderNames.filter((s) => s !== name)
+      : [...filters.senderNames, name];
+    set({ senderNames: next });
+  };
+
   return (
     <div style={{ marginTop: 7 }}>
       {/* Toggle row */}
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <button onClick={() => setOpen((o) => !o)} style={toggleBtnStyle}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+        <button
+          onClick={() => setOpen((o) => !o)}
+          style={toggleBtnStyle}
+          aria-expanded={open}
+          aria-controls="tgs-search-filters"
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
             <line x1="4" y1="6" x2="20" y2="6"/>
             <line x1="8" y1="12" x2="16" y2="12"/>
             <line x1="12" y1="18" x2="12" y2="18" strokeWidth="3"/>
@@ -106,19 +134,22 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
 
       {/* Collapsible panel */}
       {open && (
-        <div style={{
-          marginTop: 8,
-          padding: "10px 12px",
-          border: "1px solid #E8ECF0",
-          borderRadius: 10,
-          background: "#FAFBFC",
-          display: "flex",
-          flexDirection: "column",
-          gap: 12,
-        }}>
+        <div
+          id="tgs-search-filters"
+          style={{
+            marginTop: 8,
+            padding: "10px 12px",
+            border: "1px solid #E8ECF0",
+            borderRadius: 10,
+            background: "#FAFBFC",
+            display: "flex",
+            flexDirection: "column",
+            gap: 12,
+          }}
+        >
           {/* Message type pills */}
           <FilterSection label="Type">
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }} role="group" aria-label="Message types">
               {MESSAGE_TYPES.map(({ value, label }) => (
                 <Pill
                   key={value}
@@ -134,7 +165,7 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
           <FilterSection label="Date range">
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <DateInput label="From" value={filters.dateFrom} onChange={(v) => set({ dateFrom: v })} />
-              <span style={{ color: "#C5C9CE", fontSize: 12 }}>→</span>
+              <span style={{ color: "#C5C9CE", fontSize: 12 }} aria-hidden="true">→</span>
               <DateInput label="To" value={filters.dateTo} onChange={(v) => set({ dateTo: v })} />
             </div>
           </FilterSection>
@@ -148,6 +179,7 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
                   value={chatSearch}
                   onChange={(e) => setChatSearch(e.target.value)}
                   placeholder="Search chats…"
+                  aria-label="Search chats"
                   style={chatSearchInputStyle}
                 />
               )}
@@ -169,6 +201,22 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
             </FilterSection>
           )}
 
+          {/* Sender filter */}
+          {senders.length > 0 && (
+            <FilterSection label="Senders">
+              <div style={{ maxHeight: 100, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1 }}>
+                {senders.map((name) => (
+                  <CheckRow
+                    key={name}
+                    label={name}
+                    checked={filters.senderNames.includes(name)}
+                    onChange={() => toggleSender(name)}
+                  />
+                ))}
+              </div>
+            </FilterSection>
+          )}
+
           {/* Workspace filter */}
           {workspaces.length > 0 && (
             <FilterSection label="Workspaces">
@@ -180,9 +228,9 @@ export function SearchFilters({ filters, onChange, activeCount }: Props): JSX.El
             </FilterSection>
           )}
 
-          {workspaces.length === 0 && chats.length === 0 && (
+          {workspaces.length === 0 && chats.length === 0 && senders.length === 0 && (
             <p style={{ margin: 0, fontSize: 12, color: "#9AA1A9" }}>
-              Index some messages to see chat and workspace filters.
+              Index some messages to see chat, sender, and workspace filters.
             </p>
           )}
         </div>
@@ -234,7 +282,9 @@ function FilterSection({ label, children }: { label: string; children: React.Rea
 function Pill({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }): JSX.Element {
   return (
     <button
+      type="button"
       onClick={onClick}
+      aria-pressed={active}
       style={{
         padding: "3px 11px",
         borderRadius: 14,

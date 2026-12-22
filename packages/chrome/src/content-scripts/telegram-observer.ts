@@ -1,5 +1,13 @@
 import { v1Extractor } from "./extractor/v1/message.js";
 import type { ParsedMessage } from "./extractor/types.js";
+import { jumpToMessage, type JumpRequest } from "./jump.js";
+import {
+  getDeepIndexProgress,
+  startDeepIndex,
+  stopDeepIndex,
+  type DeepIndexProgress,
+} from "./deep-index.js";
+import { probeExtractorHealth, type ExtractorHealth } from "./health.js";
 
 const log = createContentLogger("observer");
 
@@ -47,6 +55,7 @@ let observer: MutationObserver | null = null;
 let activeRoot: Element | null = null;
 let currentChatId: string | null = null;
 let stopped = false;
+let healthTimer: ReturnType<typeof setInterval> | null = null;
 
 // Batching buffer — flush every 600 ms to avoid flooding the SW
 const pending: ParsedMessage[] = [];
@@ -65,7 +74,7 @@ function scheduleSend(messages: ParsedMessage[]): void {
   }, 600);
 }
 
-async function sendBatch(messages: ParsedMessage[]): Promise<void> {
+async function sendBatch(messages: ParsedMessage[], opts?: { force?: boolean }): Promise<void> {
   if (stopped) return;
   if (!hasLiveRuntime()) {
     stopObserver();
@@ -73,7 +82,10 @@ async function sendBatch(messages: ParsedMessage[]): Promise<void> {
   }
 
   try {
-    await chrome.runtime.sendMessage({ type: "INDEX_BATCH", payload: { messages } });
+    await chrome.runtime.sendMessage({
+      type: "INDEX_BATCH",
+      payload: { messages, ...(opts?.force ? { force: true } : {}) },
+    });
   } catch (err) {
     if (isExtensionContextInvalidated(err)) {
       stopObserver();
@@ -83,8 +95,17 @@ async function sendBatch(messages: ParsedMessage[]): Promise<void> {
   }
 }
 
+async function sendDeepIndexBatch(messages: ParsedMessage[]): Promise<void> {
+  return sendBatch(messages, { force: true });
+}
+
+const observerGlobal = globalThis as typeof globalThis & {
+  __tgsTelegramObserverBooted?: boolean;
+};
+
 function stopObserver(): void {
   stopped = true;
+  observerGlobal.__tgsTelegramObserverBooted = false;
   observer?.disconnect();
   observer = null;
   activeRoot = null;
@@ -92,6 +113,10 @@ function stopObserver(): void {
   if (flushTimer) {
     clearTimeout(flushTimer);
     flushTimer = null;
+  }
+  if (healthTimer) {
+    clearInterval(healthTimer);
+    healthTimer = null;
   }
   window.removeEventListener("hashchange", handleHashChange);
 }
@@ -208,9 +233,17 @@ function handleHashChange(): void {
   }, 800);
 }
 
-window.addEventListener("hashchange", handleHashChange);
+function bootTelegramObserver(): void {
+  if (observerGlobal.__tgsTelegramObserverBooted) return;
+  observerGlobal.__tgsTelegramObserverBooted = true;
+  stopped = false;
+  window.addEventListener("hashchange", handleHashChange);
+  tryStart();
+  startHealthReporter();
+  chrome.runtime.onMessage.addListener(onTelegramMessage);
+}
 
-tryStart();
+bootTelegramObserver();
 
 function getExplicitChatListRoots(): Element[] {
   return Array.from(document.querySelectorAll(CHAT_LIST_ROOT_CANDIDATES));
@@ -218,4 +251,87 @@ function getExplicitChatListRoots(): Element[] {
 
 function isInsideChatList(el: Element): boolean {
   return getExplicitChatListRoots().some((root) => root.contains(el));
+}
+
+function reportDeepProgress(progress: DeepIndexProgress): void {
+  if (!hasLiveRuntime()) return;
+  void chrome.runtime
+    .sendMessage({ type: "DEEP_INDEX_PROGRESS", payload: progress })
+    .catch(() => {});
+}
+
+function reportHealth(health: ExtractorHealth): void {
+  if (!hasLiveRuntime()) return;
+  void chrome.runtime
+    .sendMessage({ type: "EXTRACTOR_HEALTH", payload: health })
+    .catch(() => {});
+}
+
+function startHealthReporter(): void {
+  const tick = (): void => {
+    if (stopped || !hasLiveRuntime()) return;
+    reportHealth(probeExtractorHealth());
+  };
+  tick();
+  if (healthTimer) clearInterval(healthTimer);
+  healthTimer = setInterval(tick, 10_000);
+}
+
+function onTelegramMessage(
+  message: unknown,
+  _sender: chrome.runtime.MessageSender,
+  sendResponse: (response?: unknown) => void,
+): boolean {
+  if (!message || typeof message !== "object") return false;
+  // A stopped script belongs to a previous extension load. Ignore it so a
+  // freshly injected script can answer the same tab message.
+  if (stopped || !hasLiveRuntime()) return false;
+  const { type, payload } = message as { type?: string; payload?: unknown };
+
+  if (type === "JUMP_TO_MESSAGE") {
+    void jumpToMessage(payload as JumpRequest)
+      .then((result) => sendResponse(result))
+      .catch((err: unknown) =>
+        sendResponse({ ok: false, reason: err instanceof Error ? err.message : String(err) }),
+      );
+    return true;
+  }
+
+  if (type === "START_DEEP_INDEX") {
+    // Acknowledge immediately — deep index can run for minutes and would
+    // otherwise hit the extension message port timeout.
+    sendResponse({ accepted: true, ...getDeepIndexProgress() });
+    void startDeepIndex(sendDeepIndexBatch, reportDeepProgress).catch((err: unknown) => {
+      log.error("Deep index failed:", err);
+      reportDeepProgress({
+        status: "error",
+        chatId: null,
+        chatName: null,
+        rounds: 0,
+        batchesSent: 0,
+        messagesSeen: 0,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    return false;
+  }
+
+  if (type === "STOP_DEEP_INDEX") {
+    sendResponse(stopDeepIndex());
+    return false;
+  }
+
+  if (type === "GET_DEEP_INDEX_PROGRESS") {
+    sendResponse(getDeepIndexProgress());
+    return false;
+  }
+
+  if (type === "GET_EXTRACTOR_HEALTH") {
+    const health = probeExtractorHealth();
+    reportHealth(health);
+    sendResponse(health);
+    return false;
+  }
+
+  return false;
 }

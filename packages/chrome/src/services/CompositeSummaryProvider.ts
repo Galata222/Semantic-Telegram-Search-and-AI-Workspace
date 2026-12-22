@@ -3,6 +3,7 @@ import { createLogger } from "@telegram-search/shared";
 import { getSettings } from "../storage/settings-store.js";
 import { LocalExtractiveProvider } from "./LocalExtractiveProvider.js";
 import { ClaudeSummaryProvider } from "./ClaudeSummaryProvider.js";
+import { GeminiSummaryProvider } from "./GeminiSummaryProvider.js";
 
 const log = createLogger("summary-provider");
 
@@ -27,12 +28,10 @@ export class CompositeSummaryProvider implements SummaryProvider {
   ): Promise<{ text: string; actionItems: string[] }> {
     const settings = await getSettings();
 
-    if (settings.cloudEnabled && settings.claudeApiKey.trim()) {
+    const cloud = cloudProviderFor(settings);
+    if (cloud) {
       try {
-        const result = await new ClaudeSummaryProvider(settings.claudeApiKey.trim()).summarize(
-          messages,
-          hint,
-        );
+        const result = await cloud.summarize(messages, hint);
         this._source = "cloud";
         return result;
       } catch (err) {
@@ -43,4 +42,14 @@ export class CompositeSummaryProvider implements SummaryProvider {
     this._source = "local";
     return this.local.summarize(messages, hint);
   }
+}
+
+function cloudProviderFor(settings: Awaited<ReturnType<typeof getSettings>>): SummaryProvider | null {
+  if (!settings.cloudEnabled) return null;
+  if (settings.cloudProvider === "gemini") {
+    const key = settings.geminiApiKey.trim();
+    return key ? new GeminiSummaryProvider(key) : null;
+  }
+  const key = settings.claudeApiKey.trim();
+  return key ? new ClaudeSummaryProvider(key) : null;
 }

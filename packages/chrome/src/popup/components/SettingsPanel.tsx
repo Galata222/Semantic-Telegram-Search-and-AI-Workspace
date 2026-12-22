@@ -1,6 +1,5 @@
 import { useSettings } from "../hooks/useSettings.js";
 import { useEmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
-import { useGoogleAccount } from "../hooks/useGoogleAccount.js";
 import { DataManagement } from "./DataManagement.js";
 import { GoogleAccountPanel } from "./GoogleAccountPanel.js";
 import { AI_LEVELS } from "@telegram-search/shared";
@@ -8,7 +7,6 @@ import { AI_LEVELS } from "@telegram-search/shared";
 export function SettingsPanel(): JSX.Element {
   const { settings, update, setSettings } = useSettings();
   const embedStatus = useEmbeddingStatus();
-  const { state: googleState, signIn } = useGoogleAccount(setSettings);
 
   if (!settings) {
     return <p style={{ color: "#999", fontSize: 13 }}>Loading settings…</p>;
@@ -50,36 +48,29 @@ export function SettingsPanel(): JSX.Element {
               { level: AI_LEVELS.LEXICAL, name: "Level 1", desc: "BM25 · Fast" },
               { level: AI_LEVELS.SEMANTIC_RERANK, name: "Level 2", desc: "Semantic rerank" },
               { level: AI_LEVELS.FULL_SEMANTIC, name: "Level 3", desc: "Full semantic" },
-            ].map(({ level, name, desc }) => {
-              const locked = level > AI_LEVELS.LEXICAL && !settings.googleAccount;
-              return (
-                <button
-                  key={level}
-                  onClick={() => (locked ? signIn() : void update({ aiLevel: level }))}
-                  disabled={locked && googleState !== "idle"}
-                  style={{
-                    flex: 1,
-                    padding: "6px 4px",
-                    border: `1.5px solid ${settings.aiLevel === level ? "#0088cc" : "#ddd"}`,
-                    borderRadius: 6,
-                    background: settings.aiLevel === level ? "#e8f4fb" : "#fff",
-                    color: settings.aiLevel === level ? "#0088cc" : locked ? "#aaa" : "#444",
-                    fontSize: 11,
-                    cursor: "pointer",
-                    opacity: locked ? 0.7 : 1,
-                  }}
-                >
-                  <div style={{ fontWeight: 600 }}>{locked ? `🔒 ${name}` : name}</div>
-                  <div style={{ color: "#888" }}>{desc}</div>
-                </button>
-              );
-            })}
+            ].map(({ level, name, desc }) => (
+              <button
+                key={level}
+                onClick={() => void update({ aiLevel: level })}
+                style={{
+                  flex: 1,
+                  padding: "6px 4px",
+                  border: `1.5px solid ${settings.aiLevel === level ? "#0088cc" : "#ddd"}`,
+                  borderRadius: 6,
+                  background: settings.aiLevel === level ? "#e8f4fb" : "#fff",
+                  color: settings.aiLevel === level ? "#0088cc" : "#444",
+                  fontSize: 11,
+                  cursor: "pointer",
+                }}
+              >
+                <div style={{ fontWeight: 600 }}>{name}</div>
+                <div style={{ color: "#888" }}>{desc}</div>
+              </button>
+            ))}
           </div>
-          {!settings.googleAccount && (
-            <p style={{ fontSize: 11, color: "#888", margin: "6px 0 0" }}>
-              Level 2 and 3 require signing in with Google — click either to sign in.
-            </p>
-          )}
+          <p style={{ fontSize: 11, color: "#888", margin: "6px 0 0" }}>
+            Levels 2–3 download a multilingual on-device embedding model (~120 MB) the first time you enable them.
+          </p>
         </div>
 
         {/* Embedding model status — shown when Level 2+ is selected */}
@@ -91,26 +82,86 @@ export function SettingsPanel(): JSX.Element {
       <Section title="Privacy">
         <Toggle
           label="Cloud features"
-          description="Enable cloud AI (summarization, embeddings). Requires opt-in."
+          description="Enable cloud AI for summaries and Ask. Requires opt-in."
           checked={settings.cloudEnabled}
           onChange={(v) => void update({ cloudEnabled: v })}
         />
         {settings.cloudEnabled && (
           <>
             <p style={{ fontSize: 11, color: "#e67e00", margin: "4px 0 0" }}>
-              When enabled, selected message text is sent to a cloud AI provider.
+              When enabled, the text you choose to summarize or ask about is sent to the selected provider.
             </p>
-            <TextInput
-              label="Anthropic API key"
-              description="Used only for AI-generated summaries. Stored locally, never synced."
-              value={settings.claudeApiKey}
-              placeholder="sk-ant-…"
-              onChange={(v) => void update({ claudeApiKey: v })}
-            />
-            {!settings.claudeApiKey.trim() && (
-              <p style={{ fontSize: 11, color: "#888", margin: "-4px 0 0" }}>
-                Without a key, summaries fall back to the local extractive summarizer.
-              </p>
+            <div>
+              <label style={labelStyle}>Cloud provider</label>
+              <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                {(
+                  [
+                    { id: "gemini", name: "Gemini" },
+                    { id: "anthropic", name: "Anthropic" },
+                  ] as const
+                ).map(({ id, name }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => void update({ cloudProvider: id })}
+                    style={{
+                      flex: 1,
+                      padding: "6px 4px",
+                      border: `1.5px solid ${settings.cloudProvider === id ? "#0088cc" : "#ddd"}`,
+                      borderRadius: 6,
+                      background: settings.cloudProvider === id ? "#e8f4fb" : "#fff",
+                      color: settings.cloudProvider === id ? "#0088cc" : "#444",
+                      fontSize: 12,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {settings.cloudProvider === "gemini" ? (
+              <>
+                <TextInput
+                  label="Gemini API key"
+                  description="Used for summaries and Ask. Stored locally, never synced."
+                  value={settings.geminiApiKey}
+                  placeholder="AIza…"
+                  onChange={(v) => void update({ geminiApiKey: v })}
+                />
+                <p style={{ fontSize: 11, color: "#888", margin: "-4px 0 0" }}>
+                  Google sign-in does not include a Gemini key.{" "}
+                  <button
+                    type="button"
+                    onClick={() => void chrome.tabs.create({ url: "https://aistudio.google.com/apikey" })}
+                    style={inlineLinkStyle}
+                  >
+                    Get a key in Google AI Studio
+                  </button>
+                  .
+                </p>
+                {!settings.geminiApiKey.trim() && (
+                  <p style={{ fontSize: 11, color: "#888", margin: 0 }}>
+                    Without a key, summaries and Ask stay on this device.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <TextInput
+                  label="Anthropic API key"
+                  description="Used for summaries and Ask. Stored locally, never synced."
+                  value={settings.claudeApiKey}
+                  placeholder="sk-ant-…"
+                  onChange={(v) => void update({ claudeApiKey: v })}
+                />
+                {!settings.claudeApiKey.trim() && (
+                  <p style={{ fontSize: 11, color: "#888", margin: "-4px 0 0" }}>
+                    Without a key, summaries and Ask stay on this device.
+                  </p>
+                )}
+              </>
             )}
           </>
         )}
@@ -255,6 +306,16 @@ function TextInput({
 
 const labelStyle: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: "#444" };
 
+const inlineLinkStyle: React.CSSProperties = {
+  background: "none",
+  border: "none",
+  padding: 0,
+  color: "#0088cc",
+  fontSize: 11,
+  cursor: "pointer",
+  textDecoration: "underline",
+};
+
 // ── Embedding status card ─────────────────────────────────────────────────────
 
 import type { EmbeddingStatus } from "../hooks/useEmbeddingStatus.js";
@@ -282,7 +343,7 @@ function EmbeddingStatusCard({ status }: { status: EmbeddingStatus }): JSX.Eleme
   } else if (modelLoading) {
     bg = "#fff8ec"; border = "#ffe0b2"; icon = "⬇";
     headline = "Downloading embedding model";
-    detail = "~23 MB · cached after first download · may take a moment";
+    detail = "~120 MB · cached after first download · may take a moment";
   } else if (!modelReady) {
     bg = "#fff8ec"; border = "#ffe0b2"; icon = "⏳";
     headline = "Loading model into memory…";

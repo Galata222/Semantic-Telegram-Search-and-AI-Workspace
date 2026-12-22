@@ -1,5 +1,6 @@
 import type { IIndexerService } from "../interfaces/IndexerService.js";
 import type { Message, MessageType, Attachment } from "../models/Message.js";
+import type { Workspace } from "../models/Workspace.js";
 import { ImportError } from "@telegram-search/shared";
 
 export interface ImportErrorDetail {
@@ -19,33 +20,69 @@ export interface ImportProgress {
   skipped: number;
   errors: number;
   errorDetails: ImportErrorDetail[];
+  workspacesRestored?: number;
+  /** True when the user aborted mid-import; partial commits are kept. */
+  cancelled?: boolean;
 }
 
 export type ProgressCallback = (progress: ImportProgress) => void;
 
+export interface ImportOptions {
+  /** Restore workspaces with stable ids when importing an extension backup. */
+  restoreWorkspace?: (workspace: Workspace) => Promise<void>;
+  /** Polled between chunks — return true to stop safely after the current chunk. */
+  shouldCancel?: () => boolean;
+}
+
+/** Detect our own portable backup shape (not Telegram Desktop export). */
+export function isExtensionBackup(parsed: unknown): parsed is ExtensionBackup {
+  if (!parsed || typeof parsed !== "object") return false;
+  const obj = parsed as Record<string, unknown>;
+  return (
+    typeof obj.version === "string" &&
+    Array.isArray(obj.messages) &&
+    // Telegram Desktop single-chat exports also have messages[], but not version + workspaces.
+    (Array.isArray(obj.workspaces) || typeof obj.exportedAt === "string")
+  );
+}
+
+export interface ExtensionBackup {
+  version: string;
+  exportedAt?: string;
+  messages: Array<Omit<Message, "embedding" | "tokens"> & { id?: string }>;
+  workspaces?: Workspace[];
+}
+
 /**
- * Phase 2 — parses official Telegram Desktop JSON export archives
- * and feeds them through the indexer with duplicate detection.
+ * Parses official Telegram Desktop JSON export archives — and this extension's
+ * own portable backup JSON — and feeds them through the indexer with dedup.
  */
 export class ImportService {
   constructor(private readonly indexer: IIndexerService) {}
 
   async importExportFile(
     jsonData: string,
-    onProgress?: ProgressCallback
+    onProgress?: ProgressCallback,
+    options?: ImportOptions,
   ): Promise<ImportProgress> {
-    let parsed: TelegramExport;
+    let parsed: unknown;
     try {
-      parsed = JSON.parse(jsonData) as TelegramExport;
+      parsed = JSON.parse(jsonData);
     } catch (err) {
       throw new ImportError("Invalid Telegram export JSON", { cause: err });
     }
 
+    if (isExtensionBackup(parsed)) {
+      return this.importExtensionBackup(parsed, onProgress, options);
+    }
+
+    const tg = parsed as TelegramExport;
+
     // Normalise both export shapes into a flat list of chat segments
-    const chats = extractChatSegments(parsed);
+    const chats = extractChatSegments(tg);
     if (chats.length === 0) {
       throw new ImportError(
-        "Export file missing messages. Expected { messages: [...] } or { chats: { list: [...] } }."
+        "Export file missing messages. Expected a Telegram Desktop export or an extension backup JSON.",
       );
     }
 
@@ -62,6 +99,11 @@ export class ImportService {
     const CHUNK = 50;
     for (const { chatId, chatName, messages } of chats) {
       for (let i = 0; i < messages.length; i += CHUNK) {
+        if (options?.shouldCancel?.()) {
+          progress.cancelled = true;
+          onProgress?.(progress);
+          return progress;
+        }
         const chunk = messages.slice(i, i + CHUNK);
         const mapped = chunk.flatMap((raw) => {
           try {
@@ -85,6 +127,70 @@ export class ImportService {
         progress.processed += chunk.length;
         onProgress?.(progress);
       }
+    }
+
+    return progress;
+  }
+
+  private async importExtensionBackup(
+    backup: ExtensionBackup,
+    onProgress?: ProgressCallback,
+    options?: ImportOptions,
+  ): Promise<ImportProgress> {
+    let workspacesRestored = 0;
+    if (options?.restoreWorkspace && Array.isArray(backup.workspaces)) {
+      for (const ws of backup.workspaces) {
+        if (options?.shouldCancel?.()) break;
+        try {
+          await options.restoreWorkspace(ws);
+          workspacesRestored++;
+        } catch {
+          // Continue restoring remaining workspaces
+        }
+      }
+    }
+
+    const progress: ImportProgress = {
+      total: backup.messages.length,
+      processed: 0,
+      added: 0,
+      skipped: 0,
+      errors: 0,
+      errorDetails: [],
+      workspacesRestored,
+    };
+
+    const CHUNK = 50;
+    for (let i = 0; i < backup.messages.length; i += CHUNK) {
+      if (options?.shouldCancel?.()) {
+        progress.cancelled = true;
+        onProgress?.(progress);
+        return progress;
+      }
+      const chunk = backup.messages.slice(i, i + CHUNK);
+      const mapped = chunk.flatMap((raw) => {
+        try {
+          const rest = { ...raw };
+          delete (rest as { id?: string }).id;
+          return [rest as Omit<Message, "id">];
+        } catch (err) {
+          progress.errors++;
+          if (progress.errorDetails.length < MAX_ERROR_DETAILS) {
+            progress.errorDetails.push({
+              chatId: raw.chatId ?? "unknown",
+              messageId: 0,
+              reason: err instanceof Error ? err.message : String(err),
+            });
+          }
+          return [];
+        }
+      });
+
+      const result = await this.indexer.indexBatch(mapped);
+      progress.added += result.added;
+      progress.skipped += result.skipped;
+      progress.processed += chunk.length;
+      onProgress?.(progress);
     }
 
     return progress;

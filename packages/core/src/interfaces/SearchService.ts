@@ -8,6 +8,8 @@ export interface SearchFilters {
   readonly dateTo?: number;
   readonly fileTypes?: string[];
   readonly messageTypes?: string[];
+  /** Match against senderName (case-insensitive). */
+  readonly senderNames?: string[];
 }
 
 export interface SearchOptions {

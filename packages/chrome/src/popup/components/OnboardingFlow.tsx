@@ -65,7 +65,7 @@ function StepWelcome(): JSX.Element {
   return (
     <div style={stepStyle}>
       <div style={iconStyle}>⚡</div>
-      <h2 style={headingStyle}>Welcome to Semantic Search for Telegram Web</h2>
+      <h2 style={headingStyle}>Welcome to ChatSearch</h2>
       <p style={bodyTextStyle}>
         Your privacy-first AI knowledge layer for Telegram Web. Search your
         entire conversation history by meaning, not just keywords — with all
@@ -74,7 +74,7 @@ function StepWelcome(): JSX.Element {
       <ul style={featureListStyle}>
         <li style={featureItemStyle}>
           <Dot color="#0088cc" />
-          Instant keyword search across all indexed chats
+          Instant keyword search across chats in many languages
         </li>
         <li style={featureItemStyle}>
           <Dot color="#0088cc" />
@@ -188,7 +188,8 @@ function StepAiMode({
       <h2 style={headingStyle}>Choose your search mode</h2>
       <p style={bodyTextStyle}>
         You can change this at any time in Settings. Start with Level 1 if
-        you're unsure — it works instantly with no extra setup.
+        you're unsure — it works instantly with no extra setup. Levels 2 and 3
+        use an on-device embedding model, downloaded the first time you enable them.
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <AiCard
@@ -201,7 +202,7 @@ function StepAiMode({
           points={[
             "BM25 ranking — instant results",
             "Works on any device, no AI model needed",
-            "Best for getting started quickly",
+            "Keyword search across many languages",
           ]}
         />
         <AiCard
@@ -209,12 +210,12 @@ function StepAiMode({
           selected={selected}
           onClick={() => onChange(2)}
           title="Level 2 — Semantic reranking"
-          badge="Coming soon"
-          badgeColor="#888"
+          badge="On-device"
+          badgeColor="#2e7d32"
           points={[
             "BM25 results reranked by meaning",
-            "Requires local embedding model (ONNX)",
-            "Better recall for natural-language queries",
+            "Requires local multilingual embedding model",
+            "Finds related messages across languages",
           ]}
         />
         <AiCard
@@ -222,8 +223,8 @@ function StepAiMode({
           selected={selected}
           onClick={() => onChange(3)}
           title="Level 3 — Full semantic search"
-          badge="Coming soon"
-          badgeColor="#888"
+          badge="On-device"
+          badgeColor="#2e7d32"
           points={[
             "Pure vector search — understands intent",
             "Requires WebGPU or ONNX acceleration",

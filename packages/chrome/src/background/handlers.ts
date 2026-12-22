@@ -390,8 +390,18 @@ export function initHandlers(): void {
       ...IDLE_DEEP_INDEX,
       status: "running",
     };
-    await sendToTelegramTab({ type: "START_DEEP_INDEX" });
-    return deepIndexStatus;
+    try {
+      await sendToTelegramTab({ type: "START_DEEP_INDEX" });
+      return deepIndexStatus;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      deepIndexStatus = {
+        ...IDLE_DEEP_INDEX,
+        status: "error",
+        error: message,
+      };
+      throw err;
+    }
   });
 
   registerHandler("STOP_DEEP_INDEX", async () => {

@@ -26,7 +26,7 @@ export interface Settings {
   googleAccount: GoogleAccountInfo | null;
 }
 
-const SETTINGS_KEY = "tgs:settings";
+export const SETTINGS_KEY = "tgs:settings";
 
 const DEFAULT_SETTINGS: Settings = {
   aiLevel: AI_LEVELS.LEXICAL,

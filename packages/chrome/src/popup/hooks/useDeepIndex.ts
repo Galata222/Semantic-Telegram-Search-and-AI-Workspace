@@ -47,14 +47,15 @@ export function useDeepIndex(): {
         error?: string;
       };
       if (!res.ok) {
-        setError(res.error ?? "Could not start indexing");
+        setError((res.error ?? "Could not start indexing").replace(/^Error:\s*/, ""));
+        await refresh();
         return;
       }
       if (res.result) setProgress(res.result);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, []);
+  }, [refresh]);
 
   const stop = useCallback(async () => {
     try {

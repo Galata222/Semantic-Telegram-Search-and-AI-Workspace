@@ -1,5 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
-import type { Settings } from "../../storage/settings-store.js";
+import {
+  resolveSettings,
+  SETTINGS_KEY,
+  type Settings,
+} from "../../storage/settings-store.js";
 
 export function useSettings(): {
   settings: Settings | null;
@@ -10,13 +14,30 @@ export function useSettings(): {
   const [settings, setSettings] = useState<Settings | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+
     chrome.runtime
       .sendMessage({ type: "GET_SETTINGS" })
       .then((res: unknown) => {
         const r = res as { ok: boolean; result: Settings };
-        if (r.ok) setSettings(r.result);
+        if (!cancelled && r.ok) setSettings(r.result);
       })
       .catch(() => {});
+
+    const onChanged = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      area: string,
+    ): void => {
+      if (area !== "local" || !(SETTINGS_KEY in changes)) return;
+      const next = changes[SETTINGS_KEY]?.newValue as Partial<Settings> | undefined;
+      setSettings(resolveSettings(next));
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+
+    return () => {
+      cancelled = true;
+      chrome.storage.onChanged.removeListener(onChanged);
+    };
   }, []);
 
   const update = useCallback(async (patch: Partial<Settings>) => {
